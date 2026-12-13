@@ -285,11 +285,18 @@ class OpenAlexProvider(PaperProvider):
             except ValidationError:
                 logger.warning("Skipping malformed OpenAlex work record")
                 continue
-            dtos.append(self._normalize_work(work))
+            if not isinstance(raw_work, dict):
+                logger.warning("Skipping non-dict OpenAlex work record")
+                continue
+            dtos.append(self._normalize_work(work, raw_work))
 
         return dtos, int(total)
 
-    def _normalize_work(self, work: OpenAlexWork) -> InternalPaperDTO:
+    def _normalize_work(
+        self,
+        work: OpenAlexWork,
+        raw_record: dict[str, Any],
+    ) -> InternalPaperDTO:
         """Convert a validated OpenAlex work into an internal DTO."""
         external_id = work.id
         if isinstance(external_id, str) and external_id.startswith("https://openalex.org/"):
@@ -310,7 +317,7 @@ class OpenAlexProvider(PaperProvider):
             ),
             abstract=abstract,
             authors=authors,
-            raw_metadata=self._serialize_work(work),
+            raw_metadata=dict(raw_record),
         )
 
     @staticmethod
@@ -319,11 +326,6 @@ class OpenAlexProvider(PaperProvider):
             return date.fromisoformat(value[:10])
         except (ValueError, TypeError):
             return None
-
-    @staticmethod
-    def _serialize_work(work: OpenAlexWork) -> dict[str, Any]:
-        """Serialize the provider record for ``raw_metadata`` storage."""
-        return work.model_dump()
 
     async def aclose(self) -> None:
         """Close the underlying HTTP client if this provider owns it."""

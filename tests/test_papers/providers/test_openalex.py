@@ -121,8 +121,45 @@ class TestOpenAlexProviderSearch:
         assert dtos[1].authors == expected_dto_1.authors
         assert dtos[1].raw_metadata["id"] == "https://openalex.org/W200"
         assert dtos[1].raw_metadata["title"] == "Paper Two"
-        assert dtos[1].raw_metadata["id"] == "https://openalex.org/W200"
-        assert dtos[1].raw_metadata["title"] == "Paper Two"
+
+    async def test_raw_metadata_preserves_original_json_record(self) -> None:
+        """raw_metadata must be the original provider JSON, not a validated dump."""
+        payload = {
+            "meta": {"count": 1},
+            "results": [
+                {
+                    "id": "https://openalex.org/W500",
+                    "title": "Paper With Unknown Fields",
+                    "publication_year": 2021,
+                    "unknown_top_level": {"nested": [1, 2, {"deep": "value"}]},
+                    "another_unknown_field": "text",
+                },
+            ],
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=payload, request=request)
+
+        transport = httpx.MockTransport(handler)
+        async with OpenAlexProvider(
+            client=httpx.AsyncClient(transport=transport, base_url="https://api.openalex.org")
+        ) as provider:
+            dtos, total = await provider.search("query")
+
+        assert total == 1
+        assert len(dtos) == 1
+        dto = dtos[0]
+        # The full original record must be preserved, including unknown fields.
+        assert dto.raw_metadata == payload["results"][0]
+        assert dto.raw_metadata["unknown_top_level"]["nested"][2]["deep"] == "value"
+        # Normalized fields remain correct.
+        assert dto.external_id == "W500"
+        assert dto.title == "Paper With Unknown Fields"
+        assert dto.publication_year == 2021
+        assert dto.doi is None
+        assert dto.publication_date is None
+        assert dto.abstract is None
+        assert dto.authors == []
 
     async def test_empty_results(self) -> None:
         payload = {"meta": {"count": 0}, "results": []}

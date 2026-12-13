@@ -286,7 +286,7 @@ uv run alembic upgrade head
 uv run alembic current
 ```
 
-For integration tests, PostgreSQL must be available. Unit tests for external providers should use mocked HTTP transports and must not depend on live external API calls.
+For integration tests, PostgreSQL must be available and a dedicated test database must be configured via `TEST_DATABASE_URL` (for example, a `researchos_test` database). The test database must be separate from the development `DATABASE_URL` because integration tests truncate tables; when `TEST_DATABASE_URL` is not set, PostgreSQL integration tests are skipped. Unit tests for external providers should use mocked HTTP transports and must not depend on live external API calls.
 
 ## CI
 

@@ -24,7 +24,7 @@ class Paper(Base):
     external_id: Mapped[str] = mapped_column(String(128), nullable=False)
     title: Mapped[str] = mapped_column(String(512), nullable=False)
     doi: Mapped[str | None] = mapped_column(String(256), nullable=True, index=True)
-    publication_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    publication_year: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     publication_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     abstract: Mapped[str | None] = mapped_column(Text, nullable=True)
     authors: Mapped[list[dict[str, Any]]] = mapped_column(
