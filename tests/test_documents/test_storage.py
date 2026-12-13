@@ -7,6 +7,7 @@ real PDF files.
 
 import hashlib
 import io
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -197,3 +198,68 @@ def test_settings_storage_root_from_env(monkeypatch: pytest.MonkeyPatch) -> None
     assert settings.storage_root == Path("custom/storage")
     # Loading settings must not create directories.
     assert not Path("custom/storage").exists()
+
+
+def test_corrupted_existing_object_fails_repeated_save(tmp_path: Path) -> None:
+    adapter = _adapter(tmp_path)
+    adapter.save(CHECKSUM, io.BytesIO(CONTENT))
+    path = adapter.root / build_storage_key(CHECKSUM)
+    path.write_bytes(b"corrupted content")
+
+    with pytest.raises(ChecksumMismatchError):
+        adapter.save(CHECKSUM, io.BytesIO(CONTENT))
+
+    # Corruption is reported, never silently accepted or overwritten.
+    assert path.read_bytes() == b"corrupted content"
+    assert _no_temp_files(adapter)
+
+
+def _racing_replace(target: Path, payload: bytes) -> Callable[[object, object], None]:
+    """Build an ``os.replace`` stub simulating a competing writer.
+
+    The stub publishes *payload* at *target* mid-race and then raises,
+    reproducing the Windows sharing-violation path deterministically.
+    """
+
+    def replace(src: object, dst: object) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
+        raise OSError("simulated sharing violation")
+
+    return replace
+
+
+def test_publication_error_with_corrupted_target_does_not_succeed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter = _adapter(tmp_path)
+    target = adapter.root / build_storage_key(CHECKSUM)
+    monkeypatch.setattr(
+        "researchos.documents.storage.local.os.replace",
+        _racing_replace(target, b"corrupted content"),
+    )
+
+    # Target existence is not proof of correct publication: the corrupted
+    # object fails verification, so the error must propagate.
+    with pytest.raises(OSError, match="simulated sharing violation"):
+        adapter.save(CHECKSUM, io.BytesIO(CONTENT))
+    assert _no_temp_files(adapter)
+
+
+def test_publication_error_with_verified_competing_object_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter = _adapter(tmp_path)
+    target = adapter.root / build_storage_key(CHECKSUM)
+    monkeypatch.setattr(
+        "researchos.documents.storage.local.os.replace",
+        _racing_replace(target, CONTENT),
+    )
+
+    # The competing writer published byte-identical, checksum-verified
+    # content, so the race is accepted as a successful idempotent save.
+    key = adapter.save(CHECKSUM, io.BytesIO(CONTENT))
+    assert key == build_storage_key(CHECKSUM)
+    with adapter.open_read(CHECKSUM) as stream:
+        assert stream.read() == CONTENT
+    assert _no_temp_files(adapter)

@@ -75,7 +75,10 @@ class StorageAdapter(ABC):
 
         The stream is consumed in bounded chunks; the adapter hashes what it
         writes and verifies it against *checksum* before publishing the
-        object. Saving an already existing object is idempotent.
+        object. Saving an already existing object is idempotent, but only
+        after the stored object's actual checksum has been verified; a
+        corrupted existing object raises instead of being silently accepted
+        or overwritten.
 
         Returns:
             The deterministic storage key of the stored object.
