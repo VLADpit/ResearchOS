@@ -5,8 +5,14 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.orm import DeclarativeBase
 
 from .config import get_settings
+
+
+class Base(DeclarativeBase):
+    """SQLAlchemy declarative base for all domain models."""
+
 
 _settings = get_settings()
 

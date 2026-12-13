@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from researchos.core.config import get_settings
+from researchos.core.database import Base
 
 # Alembic config object
 config = context.config
@@ -14,7 +15,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 settings = get_settings()
-target_metadata = None  # No SQLAlchemy models defined in Sprint 0
+target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:

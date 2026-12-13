@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Optional
 
 from pydantic_settings import BaseSettings
 
@@ -10,6 +11,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     debug: bool = False
     database_url: str = "postgresql+asyncpg://localhost/researchos"
+    openalex_api_key: Optional[str] = None
 
     model_config = {
         "env_file": ".env",
