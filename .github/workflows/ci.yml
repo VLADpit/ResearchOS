@@ -9,21 +9,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
-    services:
-      postgres:
-        image: postgres:15-alpine
-        env:
-          POSTGRES_USER: researchos
-          POSTGRES_PASSWORD: researchos
-          POSTGRES_DB: researchos
-        options: >-
-          --health-cmd "pg_isready -U researchos -d researchos"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -45,14 +30,10 @@ jobs:
         run: uv run ruff format --check
 
       - name: Run mypy
-        run: uv run mypy src
+        run: uv run mypy src  
 
       - name: Run pytest
         run: uv run pytest
-        env:
-          DATABASE_URL: postgresql+asyncpg://researchos:researchos@localhost:5432/researchos
 
       - name: Verify Alembic migrations
         run: uv run alembic upgrade head
-        env:
-          DATABASE_URL: postgresql+asyncpg://researchos:researchos@localhost:5432/researchos
