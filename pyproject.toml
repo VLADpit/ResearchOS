@@ -1,7 +1,7 @@
 [project]
 name = "researchos"
 version = "0.1.0"
-description = "Add your description here"
+description = "ResearchOS - evidence-grounded AI-assisted scientific research platform (Sprint 0 foundation)"
 readme = "README.md"
 authors = [
     { name = "VLADpit", email = "vladpatnicyn@gmail.com" }

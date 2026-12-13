@@ -42,8 +42,5 @@ build/
 *.egg-info/
 *.egg
 
-# Alembic version files (generated, but keep the directory)
-alembic/versions/
-
 # OneDrive / sync artifacts
 *.~*

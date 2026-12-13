@@ -1,7 +1,8 @@
 ﻿# ResearchOS
 
-ResearchOS is a modular monolith application built with FastAPI, SQLAlchemy 2.0
-(async), asyncpg, and Alembic, targeting Python 3.12+.
+ResearchOS is an evidence-grounded AI-assisted scientific research platform.
+Sprint 0 delivers the engineering foundation: modular monolith, FastAPI,
+SQLAlchemy 2.0 async, asyncpg, Alembic migrations, Docker, and CI.
 
 ## Architecture
 
@@ -21,18 +22,19 @@ part of this project.
 - Python 3.12+
 - [uv](https://github.com/astral-sh/uv) (recommended)
 - PostgreSQL (for the database-backed readiness check)
+- Docker Desktop (for containerized development)
 
 ## Local Development
 
 ### 1. Clone and enter the directory
 
-```sh
+```powershell
 cd ResearchOS
 ```
 
 ### 2. Synchronize dependencies
 
-```sh
+```powershell
 uv sync
 ```
 
@@ -40,7 +42,11 @@ This installs production and development dependencies from `uv.lock`.
 
 ### 3. Configure environment
 
-Create a `.env` file and adjust values:
+Copy `.env.example` to `.env` and adjust values:
+
+```powershell
+Copy-Item .env.example .env
+```
 
 At minimum, set `DATABASE_URL` to point to a PostgreSQL instance:
 
@@ -52,13 +58,13 @@ DEBUG=true
 
 ### 4. Run the application
 
-```sh
+```powershell
 uv run researchos
 ```
 
 Or run via uvicorn directly:
 
-```sh
+```powershell
 uv run uvicorn researchos.main:create_app --factory --reload
 ```
 
@@ -66,7 +72,7 @@ The API is available at `http://localhost:8000`.
 
 ### 5. Run the linter, type checker, and tests
 
-```sh
+```powershell
 # Lint
 uv run ruff check
 uv run ruff format --check
@@ -82,30 +88,36 @@ uv run pytest
 
 Create a new migration:
 
-```sh
+```powershell
 uv run alembic revision --autogenerate -m "description"
 ```
 
 Apply migrations:
 
-```sh
+```powershell
 uv run alembic upgrade head
 ```
 
 ## Docker
 
-### Using docker-compose
+### Using docker compose
 
-```sh
-docker-compose up --build
+```powershell
+docker compose up --build
 ```
 
 This starts the ResearchOS API and a PostgreSQL database. The API is available
 at `http://localhost:8000`.
 
+To stop and remove containers:
+
+```powershell
+docker compose down
+```
+
 ### Using Docker directly
 
-```sh
+```powershell
 docker build -t researchos .
 docker run -p 8000:8000 -e DATABASE_URL=postgresql+asyncpg://... researchos
 ```
@@ -117,7 +129,7 @@ GitHub Actions runs on every push and pull request:
 - `ruff format --check` - formatting
 - `mypy src` - static type checking
 - `pytest` - unit and integration tests
-- `alembic upgrade head` - migration validation
+- `alembic upgrade head` - migration validation (with PostgreSQL service)
 
 ## Project Structure
 
@@ -134,12 +146,21 @@ ResearchOS/
 │   │   └── deps.py        # FastAPI dependency providers
 │   └── health/
 │       └── router.py      # /health and /health/ready endpoints
-├── alembic/               # Database migration configuration
-├── tests/                 # Unit and integration tests
+├── alembic/
+│   ├── env.py             # Alembic environment configuration
+│   ├── script.py.mako     # Migration template
+│   └── versions/          # Migration files (tracked by Git)
+├── tests/
+│   ├── conftest.py        # Pytest fixtures and async configuration
+│   ├── test_health.py     # Health and readiness endpoint tests
+│   └── test_config.py     # Settings configuration tests
 ├── Dockerfile
 ├── docker-compose.yml
 ├── pyproject.toml
 ├── uv.lock
+├── .env.example           # Environment variable template
+├── .gitignore
+├── AGENTS.md              # Agent engineering instructions
 └── README.md
 ```
 

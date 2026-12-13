@@ -37,9 +37,10 @@ Do not implement out-of-scope features unless the user explicitly changes the mi
 ## 3. User environment and constraints
 
 - OS: Windows.
-- IDE: Visual Studio on Windows.
-- Coding agent: not selected yet. Do not assume Cline or any other agent is installed.
-- GitHub repository: not created yet; create an empty repository before cloning.
+- IDE: Visual Studio Code.
+- Shell: PowerShell.
+- GitHub repository: already exists.
+- Coding agent: not fixed. Any coding agent must read this file before changing the project.
 - Terminal: PowerShell.
 - Python: 3.12.
 - Dependency and environment manager: `uv`.
@@ -51,7 +52,7 @@ Do not implement out-of-scope features unless the user explicitly changes the mi
 
 All documented commands must work in Windows PowerShell. Keep application code and Docker configuration portable to Linux where practical.
 
-The user uses Visual Studio, not Visual Studio Code. Do not instruct the user to install VS Code extensions into Visual Studio. Cline is a VS Code extension; only recommend it if the user explicitly chooses to use VS Code separately.
+The user uses Visual Studio Code. Do not instruct the user to install extensions into Visual Studio. Cline is a VS Code extension; only recommend it if the user explicitly chooses to use VS Code.
 
 Coding-agent workflow:
 - These instructions are agent-independent. Any coding agent must read this file before changing the project.
