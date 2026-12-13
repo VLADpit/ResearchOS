@@ -5,7 +5,7 @@
 The project is developed as a **modular monolith** with clear boundaries between API, application services, data persistence, and external research providers.
 
 > **Current milestone:** Sprint 1 — Paper Discovery.  
-> The engineering foundation and initial OpenAlex provider are implemented. Repository, service, and public Paper API functionality are the next implementation steps.
+> The engineering foundation, OpenAlex provider, persistence layer and the Paper Discovery REST API are implemented.
 
 ---
 
@@ -53,24 +53,92 @@ Implemented foundation:
 - OpenAlex response validation and metadata normalization.
 - Optional OpenAlex API key configuration.
 - Mock-based provider tests.
+- `PaperRepository` with conflict-tolerant bulk persistence.
+- `PaperService` coordinating provider and repository with explicit transactions.
+- REST API for searching and managing the local paper library.
+- Centralized exception handlers mapping domain errors to HTTP responses.
+- PostgreSQL integration tests for persistence and deduplication.
 
 In progress:
 
 - OpenAlex provider hardening.
-- Repository and persistence operations.
-- Paper service and provider/repository coordination.
-- REST API for searching and managing the local paper library.
-- PostgreSQL integration tests for persistence and deduplication.
 
-### Planned API
+### Paper Discovery API
 
-The following endpoints are part of the Sprint 1 target. They should be considered available only after their implementation and tests are merged:
+Implemented endpoints (versioned under `/api/v1`):
 
 | Method | Endpoint | Purpose |
 |---|---|---|
 | `POST` | `/api/v1/papers/search` | Search external scholarly sources and persist results |
 | `GET` | `/api/v1/papers` | List locally stored papers |
 | `GET` | `/api/v1/papers/{paper_id}` | Retrieve a paper by local ID |
+
+#### `POST /api/v1/papers/search`
+
+Request body:
+
+```json
+{
+  "query": "quantum machine learning",
+  "page": 1,
+  "per_page": 20
+}
+```
+
+- `query`: non-empty, whitespace-only queries are rejected.
+- `page`: integer, minimum 1, default 1.
+- `per_page`: integer, 1..100, default 20.
+
+The search calls the external provider, persists the results, and returns
+them. An empty provider result returns HTTP 200 with `"items": []`.
+
+#### `GET /api/v1/papers?page=1&per_page=20`
+
+Returns the locally persisted library with the same pagination limits.
+`total` is the number of records in the local database (for searches it is
+the provider-reported match count).
+
+#### Response structure
+
+Search and list responses use the pagination envelope:
+
+```json
+{
+  "items": [
+    {
+      "id": 1,
+      "source": "openalex",
+      "external_id": "W123456789",
+      "title": "Example paper",
+      "doi": "10.xxxx/example",
+      "publication_year": 2025,
+      "publication_date": "2025-03-15",
+      "abstract": "Example abstract",
+      "authors": [{"name": "Example Author", "author_id": "A123"}],
+      "created_at": "2026-12-14T10:00:00Z",
+      "updated_at": "2026-12-14T10:00:00Z"
+    }
+  ],
+  "total": 1250,
+  "page": 1,
+  "per_page": 20
+}
+```
+
+`GET /api/v1/papers/{paper_id}` returns a single paper object. Raw provider
+metadata (`raw_metadata`) is never exposed.
+
+#### Error status codes
+
+| Status | Meaning |
+|---|---|
+| 404 | Paper not found |
+| 422 | Invalid request or query parameters |
+| 502 | Upstream provider request failed |
+| 503 | Upstream provider unavailable or rate limited (may include `Retry-After`) |
+
+Error responses contain a fixed, safe `detail` message; internal exception
+details, provider response bodies and credentials are never returned.
 
 ### Explicitly out of scope for Sprint 1
 
@@ -119,10 +187,16 @@ ResearchOS/
 │       │   ├── config.py
 │       │   └── database.py
 │       ├── api/
+│       │   ├── deps.py
+│       │   └── errors.py
 │       ├── health/
 │       ├── papers/
 │       │   ├── dto.py
-│       │   └── models.py
+│       │   ├── models.py
+│       │   ├── repository.py
+│       │   ├── router.py
+│       │   ├── schemas.py
+│       │   └── service.py
 │       ├── providers/
 │       │   ├── base.py
 │       │   ├── schemas.py
@@ -252,8 +326,7 @@ The API is expected at:
 - Swagger UI: `http://localhost:8000/docs`
 - Health: `http://localhost:8000/health`
 - Readiness: `http://localhost:8000/health/ready`
-
-The Paper endpoints become available after their implementation is merged.
+- Paper API: `http://localhost:8000/api/v1/papers`
 
 ### 7. Stop the environment
 
