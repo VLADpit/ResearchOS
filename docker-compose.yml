@@ -24,6 +24,9 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://researchos:researchos@db:5432/researchos
       APP_ENV: production
+      STORAGE_ROOT: /data/documents
+    volumes:
+      - documents_data:/data/documents
     ports:
       - "8000:8000"
     restart: unless-stopped
@@ -36,3 +39,4 @@ services:
 
 volumes:
   postgres_data:
+  documents_data:

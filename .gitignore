@@ -45,3 +45,6 @@ build/
 # OneDrive / sync artifacts
 *.~*
 .clinerules
+
+# Local document storage (content-addressed files)
+data/

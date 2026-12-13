@@ -63,7 +63,7 @@ In progress:
 
 - OpenAlex provider hardening.
 
-### Sprint 2 — Document Processing (database foundation only)
+### Sprint 2 — Document Processing (foundation only)
 
 Implemented:
 
@@ -71,9 +71,12 @@ Implemented:
 - Alembic migration `0002_create_documents_tables` for the `documents` and
   `extraction_results` tables, with deduplication, status CHECK and
   CHECK-constraint protections.
+- Content-addressed file storage abstraction (`StorageAdapter`) with a local
+  filesystem implementation, SHA-256 verification, atomic writes and a
+  persistent Docker volume.
 
-Planned (not yet implemented): file storage, PDF upload API, PDF text
-extraction, processing orchestration and document retrieval endpoints.
+Planned (not yet implemented): PDF upload API, PDF text extraction,
+processing orchestration and document retrieval endpoints.
 
 ### Paper Discovery API
 
@@ -203,7 +206,11 @@ ResearchOS/
 │       │   └── errors.py
 │       ├── documents/
 │       │   ├── __init__.py
-│       │   └── models.py
+│       │   ├── models.py
+│       │   └── storage/
+│       │       ├── __init__.py
+│       │       ├── base.py
+│       │       └── local.py
 │       ├── health/
 │       ├── papers/
 │       │   ├── dto.py
@@ -299,6 +306,7 @@ APP_ENV=development
 DEBUG=true
 DATABASE_URL=postgresql+asyncpg://researchos:researchos@localhost:5432/researchos
 OPENALEX_API_KEY=
+STORAGE_ROOT=./data/documents
 ```
 
 `OPENALEX_API_KEY` is optional. Do not commit `.env` or real API credentials.

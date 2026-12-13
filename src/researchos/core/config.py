@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Optional
 
 from pydantic_settings import BaseSettings
@@ -12,6 +13,9 @@ class Settings(BaseSettings):
     debug: bool = False
     database_url: str = "postgresql+asyncpg://localhost/researchos"
     openalex_api_key: Optional[str] = None
+    # Root directory for content-addressed document files (STORAGE_ROOT env).
+    # No directory is created here; LocalStorageAdapter creates it on init.
+    storage_root: Path = Path("data/documents")
 
     model_config = {
         "env_file": ".env",
