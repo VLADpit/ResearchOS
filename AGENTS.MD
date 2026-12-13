@@ -51,8 +51,6 @@ Do not implement out-of-scope features unless the user explicitly changes the mi
 
 All documented commands must work in Windows PowerShell. Keep application code and Docker configuration portable to Linux where practical.
 
-The user uses Visual Studio, not Visual Studio Code. Do not instruct the user to install VS Code extensions into Visual Studio. Cline is a VS Code extension; only recommend it if the user explicitly chooses to use VS Code separately.
-
 Coding-agent workflow:
 - These instructions are agent-independent. Any coding agent must read this file before changing the project.
 - Before substantial edits, inspect the repository and propose a concise plan.
