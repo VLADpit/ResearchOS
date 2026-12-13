@@ -3,6 +3,8 @@
 No real OpenAlex API calls are made. All responses are simulated.
 """
 
+import email.utils
+import time
 from datetime import date
 
 import httpx
@@ -196,6 +198,100 @@ class TestOpenAlexProviderSearch:
         ]
 
 
+class TestOpenAlexProviderUnexpectedJson:
+    """Tests for unexpected/malformed top-level JSON structures."""
+
+    async def test_missing_meta_key(self) -> None:
+        payload = {"results": []}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=payload, request=request)
+
+        transport = httpx.MockTransport(handler)
+        async with OpenAlexProvider(
+            client=httpx.AsyncClient(transport=transport, base_url="https://api.openalex.org")
+        ) as provider:
+            dtos, total = await provider.search("query")
+
+        assert dtos == []
+        assert total == 0
+
+    async def test_meta_is_not_a_dict(self) -> None:
+        payload = {"meta": "not-a-dict", "results": []}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=payload, request=request)
+
+        transport = httpx.MockTransport(handler)
+        async with OpenAlexProvider(
+            client=httpx.AsyncClient(transport=transport, base_url="https://api.openalex.org")
+        ) as provider:
+            dtos, total = await provider.search("query")
+
+        assert dtos == []
+        assert total == 0
+
+    async def test_missing_results_key(self) -> None:
+        payload = {"meta": {"count": 5}}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=payload, request=request)
+
+        transport = httpx.MockTransport(handler)
+        async with OpenAlexProvider(
+            client=httpx.AsyncClient(transport=transport, base_url="https://api.openalex.org")
+        ) as provider:
+            dtos, total = await provider.search("query")
+
+        assert dtos == []
+        assert total == 5
+
+    async def test_results_is_not_a_list(self) -> None:
+        payload = {"meta": {"count": 0}, "results": "not-a-list"}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=payload, request=request)
+
+        transport = httpx.MockTransport(handler)
+        async with OpenAlexProvider(
+            client=httpx.AsyncClient(transport=transport, base_url="https://api.openalex.org")
+        ) as provider:
+            dtos, total = await provider.search("query")
+
+        assert dtos == []
+        assert total == 0
+
+    async def test_count_is_not_an_int(self) -> None:
+        payload = {"meta": {"count": "not-an-int"}, "results": []}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=payload, request=request)
+
+        transport = httpx.MockTransport(handler)
+        async with OpenAlexProvider(
+            client=httpx.AsyncClient(transport=transport, base_url="https://api.openalex.org")
+        ) as provider:
+            dtos, total = await provider.search("query")
+
+        assert dtos == []
+        assert total == 0
+
+    async def test_empty_payload(self) -> None:
+        payload = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=payload, request=request)
+
+        transport = httpx.MockTransport(handler)
+        async with OpenAlexProvider(
+            client=httpx.AsyncClient(transport=transport, base_url="https://api.openalex.org")
+        ) as provider:
+            dtos, total = await provider.search("query")
+
+        assert dtos == []
+        assert total == 0
+
+
 class TestOpenAlexProviderAuthentication:
     async def test_bearer_header_sent_when_api_key_configured(self) -> None:
         captured_headers: dict[str, str] = {}
@@ -380,6 +476,32 @@ class TestOpenAlexProviderHttpErrorHandling:
             with pytest.raises(ProviderRateLimitError) as exc_info:
                 await provider.search("query")
             assert exc_info.value.retry_after == 0.01
+            assert call_count == 3
+
+    async def test_429_respects_retry_after_http_date(self) -> None:
+        call_count = 0
+
+        # A date about 1 hour in the future (enough to survive 3 retries).
+        future = email.utils.formatdate(time.time() + 3600)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal call_count
+            call_count += 1
+            return httpx.Response(
+                429,
+                json={"message": "too many"},
+                headers={"Retry-After": future},
+                request=request,
+            )
+
+        transport = httpx.MockTransport(handler)
+        async with OpenAlexProvider(
+            client=httpx.AsyncClient(transport=transport, base_url="https://api.openalex.org")
+        ) as provider:
+            with pytest.raises(ProviderRateLimitError) as exc_info:
+                await provider.search("query")
+            assert exc_info.value.retry_after is not None
+            assert exc_info.value.retry_after >= 0
             assert call_count == 3
 
     async def test_connect_error_raises_unavailable_after_retries(self) -> None:

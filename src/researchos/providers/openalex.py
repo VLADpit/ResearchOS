@@ -16,7 +16,9 @@ in API responses.
 from __future__ import annotations
 
 import asyncio
+import email.utils
 import logging
+import time
 from datetime import date
 from typing import Any
 
@@ -35,6 +37,7 @@ WORKS_ENDPOINT = f"{BASE_URL}/works"
 
 _MAX_RETRIES = 3
 _BASE_BACKOFF_SECONDS = 0.5
+_MAX_RETRY_WAIT_SECONDS = 60.0
 
 
 class ProviderError(Exception):
@@ -188,7 +191,7 @@ class OpenAlexProvider(PaperProvider):
                     params=params,
                     headers=self._headers,
                 )
-            except (httpx.ConnectError, httpx.ReadTimeout, httpx.ConnectTimeout) as exc:
+            except httpx.RequestError as exc:
                 last_error = ProviderUnavailableError(f"OpenAlex request failed: {exc}")
                 if attempt < _MAX_RETRIES:
                     await asyncio.sleep(_BASE_BACKOFF_SECONDS * 2 ** (attempt - 1))
@@ -224,14 +227,36 @@ class OpenAlexProvider(PaperProvider):
         raise ProviderClientError("OpenAlex search failed without a response")
 
     def _parse_retry_after(self, response: httpx.Response) -> float | None:
-        """Parse the Retry-After header value in seconds."""
+        """Parse the Retry-After header value in seconds.
+
+        Supports both delta-seconds (``Retry-After: 120``) and HTTP-date
+        (``Retry-After: Wed, 21 Oct 2015 07:28:00 GMT``) formats.  The
+        returned delay is capped at :data:`_MAX_RETRY_WAIT_SECONDS`.
+        """
         raw = response.headers.get("Retry-After")
         if raw is None:
             return None
+
+        # Try delta-seconds first.
         try:
-            return float(raw)
+            seconds = float(raw)
+        except (TypeError, ValueError):
+            seconds = None
+
+        if seconds is not None:
+            return min(max(seconds, 0.0), _MAX_RETRY_WAIT_SECONDS)
+
+        # Try HTTP-date format.
+        try:
+            retry_date = email.utils.parsedate_to_datetime(raw)
         except (TypeError, ValueError):
             return None
+
+        if retry_date is None:
+            return None
+
+        delay = retry_date.timestamp() - time.time()
+        return min(max(delay, 0.0), _MAX_RETRY_WAIT_SECONDS)
 
     def _parse_response(self, response: httpx.Response) -> tuple[list[InternalPaperDTO], int]:
         """Validate and normalize a successful OpenAlex response."""
@@ -240,9 +265,18 @@ class OpenAlexProvider(PaperProvider):
         except ValueError as exc:
             raise ProviderClientError("OpenAlex returned invalid JSON") from exc
 
-        meta = payload.get("meta", {}) or {}
-        total = meta.get("count", 0)
-        results = payload.get("results", []) or []
+        meta = payload.get("meta", {})
+        if not isinstance(meta, dict):
+            meta = {}
+        total_raw = meta.get("count", 0)
+        try:
+            total = int(total_raw)
+        except (TypeError, ValueError):
+            total = 0
+
+        results = payload.get("results", [])
+        if not isinstance(results, list):
+            results = []
 
         dtos: list[InternalPaperDTO] = []
         for raw_work in results:

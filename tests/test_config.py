@@ -33,3 +33,19 @@ def test_settings_returns_settings_instance() -> None:
     """get_settings returns a Settings instance."""
     settings = get_settings()
     assert isinstance(settings, Settings)
+
+
+def test_openalex_api_key_default_none() -> None:
+    """OPENALEX_API_KEY defaults to None when not set."""
+    os.environ.pop("OPENALEX_API_KEY", None)
+    get_settings.cache_clear()
+    settings = get_settings()
+    assert settings.openalex_api_key is None
+
+
+def test_openalex_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OPENALEX_API_KEY is loaded from environment variable."""
+    monkeypatch.setenv("OPENALEX_API_KEY", "test-secret-key-123")
+    get_settings.cache_clear()
+    settings = get_settings()
+    assert settings.openalex_api_key == "test-secret-key-123"
