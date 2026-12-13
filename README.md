@@ -63,6 +63,18 @@ In progress:
 
 - OpenAlex provider hardening.
 
+### Sprint 2 — Document Processing (database foundation only)
+
+Implemented:
+
+- `Document` and `ExtractionResult` SQLAlchemy ORM models.
+- Alembic migration `0002_create_documents_tables` for the `documents` and
+  `extraction_results` tables, with deduplication, status CHECK and
+  CHECK-constraint protections.
+
+Planned (not yet implemented): file storage, PDF upload API, PDF text
+extraction, processing orchestration and document retrieval endpoints.
+
 ### Paper Discovery API
 
 Implemented endpoints (versioned under `/api/v1`):
@@ -189,6 +201,9 @@ ResearchOS/
 │       ├── api/
 │       │   ├── deps.py
 │       │   └── errors.py
+│       ├── documents/
+│       │   ├── __init__.py
+│       │   └── models.py
 │       ├── health/
 │       ├── papers/
 │       │   ├── dto.py
