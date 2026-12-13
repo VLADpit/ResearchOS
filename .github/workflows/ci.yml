@@ -45,12 +45,42 @@ jobs:
         run: uv run ruff format --check
 
       - name: Run mypy
-        run: uv run mypy src  
+        run: uv run mypy src
+
+      # The postgres image creates only POSTGRES_DB; integration tests need a
+      # dedicated database. Created here with the already-installed asyncpg
+      # driver (no extra actions or services). The name must contain "test"
+      # to satisfy the test fixture's safety validation.
+      - name: Create dedicated test database
+        run: |
+          uv run python - <<'PY'
+          import asyncio
+
+          import asyncpg
+
+          async def create_test_database() -> None:
+              conn = await asyncpg.connect(
+                  host="localhost",
+                  port=5432,
+                  user="researchos",
+                  password="researchos",
+                  database="researchos",
+              )
+              try:
+                  await conn.execute("CREATE DATABASE researchos_test")
+              finally:
+                  await conn.close()
+
+          asyncio.run(create_test_database())
+          PY
 
       - name: Run pytest
         run: uv run pytest
         env:
           DATABASE_URL: postgresql+asyncpg://researchos:researchos@localhost:5432/researchos
+          # Dedicated test database, distinct from DATABASE_URL; the test
+          # fixture applies Alembic migrations to it via TEST_DATABASE_URL.
+          TEST_DATABASE_URL: postgresql+asyncpg://researchos:researchos@localhost:5432/researchos_test
 
       - name: Verify Alembic migrations
         run: uv run alembic upgrade head
