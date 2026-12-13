@@ -1,169 +1,320 @@
 ﻿# ResearchOS
 
-ResearchOS is an evidence-grounded AI-assisted scientific research platform.
-Sprint 0 delivers the engineering foundation: modular monolith, FastAPI,
-SQLAlchemy 2.0 async, asyncpg, Alembic migrations, Docker, and CI.
+**ResearchOS** is an evidence-grounded, AI-assisted scientific research platform. Its goal is to help researchers discover scientific publications, process research documents, retrieve evidence, compare findings, identify limitations and research gaps, and produce traceable research reports.
+
+The project is developed as a **modular monolith** with clear boundaries between API, application services, data persistence, and external research providers.
+
+> **Current milestone:** Sprint 1 — Paper Discovery.  
+> The engineering foundation and initial OpenAlex provider are implemented. Repository, service, and public Paper API functionality are the next implementation steps.
+
+---
+
+## Project goals
+
+ResearchOS is being developed towards the following capabilities:
+
+- Discover scientific publications from external scholarly sources.
+- Normalize publication metadata into a provider-independent format.
+- Store and manage a local research library.
+- Process scientific documents and extract structured information.
+- Retrieve relevant evidence from research materials.
+- Compare methods, findings, and limitations across publications.
+- Produce research summaries with traceable references.
+- Evaluate the reliability and evidence coverage of generated research outputs.
+
+Research integrity is a core design principle: factual claims in future research reports should be traceable to their sources. Unsupported claims, interpretations, and hypotheses must be distinguishable.
+
+## Current implementation status
+
+### Sprint 0 — Engineering foundation
+
+Implemented:
+
+- Python project structure using `src/` layout.
+- FastAPI application foundation.
+- Pydantic Settings configuration.
+- Asynchronous SQLAlchemy 2 integration.
+- PostgreSQL database configuration.
+- Alembic migration infrastructure.
+- Dockerfile and Docker Compose.
+- Health and readiness endpoints.
+- Pytest, Ruff, and mypy configuration.
+- GitHub Actions CI with PostgreSQL service and migration validation.
+
+### Sprint 1 — Paper Discovery
+
+Implemented foundation:
+
+- Provider-independent `Paper` database model.
+- Initial Alembic migration for the `papers` table.
+- `InternalPaperDTO` as the normalized publication representation.
+- `PaperProvider` abstraction.
+- Initial OpenAlex API integration.
+- OpenAlex response validation and metadata normalization.
+- Optional OpenAlex API key configuration.
+- Mock-based provider tests.
+
+In progress:
+
+- OpenAlex provider hardening.
+- Repository and persistence operations.
+- Paper service and provider/repository coordination.
+- REST API for searching and managing the local paper library.
+- PostgreSQL integration tests for persistence and deduplication.
+
+### Planned API
+
+The following endpoints are part of the Sprint 1 target. They should be considered available only after their implementation and tests are merged:
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `/api/v1/papers/search` | Search external scholarly sources and persist results |
+| `GET` | `/api/v1/papers` | List locally stored papers |
+| `GET` | `/api/v1/papers/{paper_id}` | Retrieve a paper by local ID |
+
+### Explicitly out of scope for Sprint 1
+
+- PDF downloading and parsing.
+- Embeddings and semantic search.
+- Vector databases and Qdrant.
+- RAG pipelines.
+- LLM integrations and model-provider selection.
+- LangChain and LangGraph.
+- Autonomous or multi-agent workflows.
+- Frontend application.
+- Distributed microservices.
+
+These capabilities may be introduced in later milestones after the discovery and persistence foundation is stable.
+
+---
 
 ## Architecture
 
-ResearchOS follows a modular monolith pattern: a single deployable unit
-with explicit module boundaries. The current Sprint 0 foundation includes:
+ResearchOS follows a modular monolith architecture.
 
-- `core/` - configuration, async database engine/session, structured logging
-- `health/` - health and readiness endpoints
-- `api/` - FastAPI dependency providers
-- `alembic/` - database migration configuration
+Main architectural boundaries:
 
-No AI agents, RAG, embeddings, LLM integrations, Qdrant, or microservices are
-part of this project.
+- **API layer** — HTTP routes, request validation, response serialization.
+- **Application layer** — use cases and coordination of providers and repositories.
+- **Provider layer** — external scholarly data sources and provider-specific normalization.
+- **Persistence layer** — SQLAlchemy models, repositories, and database transactions.
+- **Core** — configuration, database setup, logging, and shared infrastructure.
 
-## Prerequisites
+The provider layer must not access the database directly. It returns provider-independent DTOs. Persistence is handled by the application/service and repository layers.
 
-- Python 3.12+
-- [uv](https://github.com/astral-sh/uv) (recommended)
-- PostgreSQL (for the database-backed readiness check)
-- Docker Desktop (for containerized development)
+### Current project structure
 
-## Local Development
+```text
+ResearchOS/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+├── alembic/
+│   ├── env.py
+│   └── versions/
+├── docs/
+├── src/
+│   └── researchos/
+│       ├── core/
+│       │   ├── config.py
+│       │   └── database.py
+│       ├── api/
+│       ├── health/
+│       ├── papers/
+│       │   ├── dto.py
+│       │   └── models.py
+│       ├── providers/
+│       │   ├── base.py
+│       │   ├── schemas.py
+│       │   └── openalex.py
+│       └── main.py
+├── tests/
+├── .env.example
+├── .gitignore
+├── .python-version
+├── AGENTS.md
+├── Dockerfile
+├── docker-compose.yml
+├── alembic.ini
+├── pyproject.toml
+├── uv.lock
+└── README.md
+```
 
-### 1. Clone and enter the directory
+This tree describes the intended current layout. Update it when modules are added or moved.
+
+---
+
+## Technology stack
+
+| Area | Technology |
+|---|---|
+| Language | Python 3.12+ |
+| Dependency management | uv |
+| API | FastAPI |
+| Data validation and settings | Pydantic v2, pydantic-settings |
+| HTTP client | httpx |
+| ORM | SQLAlchemy 2 async |
+| Database | PostgreSQL |
+| Migrations | Alembic |
+| Testing | pytest |
+| Linting and formatting | Ruff |
+| Static typing | mypy |
+| Containers | Docker, Docker Compose |
+| CI | GitHub Actions |
+
+Future technologies such as PyTorch, Transformers, Qdrant, LangGraph, and MLflow are not required for the current milestone.
+
+---
+
+## Development environment
+
+### Prerequisites
+
+- Windows 10/11 or Linux.
+- Python 3.12.
+- [uv](https://docs.astral.sh/uv/).
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) with WSL 2 backend on Windows.
+- Git.
+- Visual Studio Code or another Python-compatible IDE.
+
+The current development environment is CPU-only. No NVIDIA GPU, CUDA, or local LLM is required.
+
+### 1. Clone the repository
 
 ```powershell
+git clone https://github.com/VLADpit/ResearchOS.git
 cd ResearchOS
 ```
 
-### 2. Synchronize dependencies
+### 2. Install dependencies
 
 ```powershell
-uv sync
+uv sync --locked
 ```
 
-This installs production and development dependencies from `uv.lock`.
+### 3. Configure environment variables
 
-### 3. Configure environment
-
-Copy `.env.example` to `.env` and adjust values:
+Create a local `.env` file:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-At minimum, set `DATABASE_URL` to point to a PostgreSQL instance:
+Set the database URL and application configuration in `.env`.
 
-```ini
-DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/researchos
+Example:
+
+```dotenv
 APP_ENV=development
 DEBUG=true
+DATABASE_URL=postgresql+asyncpg://researchos:researchos@localhost:5432/researchos
+OPENALEX_API_KEY=
 ```
 
-### 4. Run the application
+`OPENALEX_API_KEY` is optional. Do not commit `.env` or real API credentials.
+
+### 4. Start PostgreSQL
 
 ```powershell
-uv run researchos
+docker compose up -d db
 ```
 
-Or run via uvicorn directly:
+If the database service in `docker-compose.yml` has a different service name, use that actual name.
+
+Check the containers:
 
 ```powershell
-uv run uvicorn researchos.main:create_app --factory --reload
+docker compose ps
 ```
 
-The API is available at `http://localhost:8000`.
-
-### 5. Run the linter, type checker, and tests
-
-```powershell
-# Lint
-uv run ruff check
-uv run ruff format --check
-
-# Type check
-uv run mypy src
-
-# Tests
-uv run pytest
-```
-
-### 6. Database migrations
-
-Create a new migration:
-
-```powershell
-uv run alembic revision --autogenerate -m "description"
-```
-
-Apply migrations:
+### 5. Apply database migrations
 
 ```powershell
 uv run alembic upgrade head
 ```
 
-## Docker
-
-### Using docker compose
+### 6. Run the application
 
 ```powershell
-docker compose up --build
+uv run researchos
 ```
 
-This starts the ResearchOS API and a PostgreSQL database. The API is available
-at `http://localhost:8000`.
+Alternatively:
 
-To stop and remove containers:
+```powershell
+uv run uvicorn researchos.main:create_app --factory --reload
+```
+
+The API is expected at:
+
+- API root: `http://localhost:8000`
+- Swagger UI: `http://localhost:8000/docs`
+- Health: `http://localhost:8000/health`
+- Readiness: `http://localhost:8000/health/ready`
+
+The Paper endpoints become available after their implementation is merged.
+
+### 7. Stop the environment
 
 ```powershell
 docker compose down
 ```
 
-### Using Docker directly
+This stops containers without deleting persistent database volumes.
+
+Do not use `docker compose down -v` unless you explicitly intend to delete local database data.
+
+---
+
+## Quality checks
+
+Run the following commands before submitting changes:
 
 ```powershell
-docker build -t researchos .
-docker run -p 8000:8000 -e DATABASE_URL=postgresql+asyncpg://... researchos
+uv sync --locked
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy src
+uv run pytest
 ```
+
+For database-related changes, also run:
+
+```powershell
+uv run alembic upgrade head
+uv run alembic current
+```
+
+For integration tests, PostgreSQL must be available. Unit tests for external providers should use mocked HTTP transports and must not depend on live external API calls.
 
 ## CI
 
-GitHub Actions runs on every push and pull request:
-- `ruff check` - linting
-- `ruff format --check` - formatting
-- `mypy src` - static type checking
-- `pytest` - unit and integration tests
-- `alembic upgrade head` - migration validation (with PostgreSQL service)
+GitHub Actions runs on pushes to `main` and pull requests.
 
-## Project Structure
+The workflow includes:
 
-```
-ResearchOS/
-├── src/researchos/
-│   ├── __init__.py        # Package exports
-│   ├── main.py            # Application factory + console entry point
-│   ├── core/
-│   │   ├── config.py      # Pydantic-settings configuration
-│   │   ├── database.py    # Async SQLAlchemy engine + session
-│   │   └── logging.py     # Structured JSON logging
-│   ├── api/
-│   │   └── deps.py        # FastAPI dependency providers
-│   └── health/
-│       └── router.py      # /health and /health/ready endpoints
-├── alembic/
-│   ├── env.py             # Alembic environment configuration
-│   ├── script.py.mako     # Migration template
-│   └── versions/          # Migration files (tracked by Git)
-├── tests/
-│   ├── conftest.py        # Pytest fixtures and async configuration
-│   ├── test_health.py     # Health and readiness endpoint tests
-│   └── test_config.py     # Settings configuration tests
-├── Dockerfile
-├── docker-compose.yml
-├── pyproject.toml
-├── uv.lock
-├── .env.example           # Environment variable template
-├── .gitignore
-├── AGENTS.md              # Agent engineering instructions
-└── README.md
-```
+- Dependency installation using `uv`.
+- Ruff linting.
+- Ruff formatting validation.
+- mypy static type checking.
+- pytest.
+- PostgreSQL service for database tests.
+- Alembic migration validation.
+
+A local passing test suite does not replace checking the actual GitHub Actions run.
+
+## Engineering principles
+
+1. **Modular monolith first.** Do not introduce microservices without a concrete requirement.
+2. **Provider independence.** Application logic must not depend on OpenAlex-specific response models.
+3. **Explicit boundaries.** Keep HTTP routes, services, repositories, and providers separate.
+4. **Evidence traceability.** Preserve source identifiers and metadata needed to trace research claims.
+5. **Safe external data handling.** Treat all external content as untrusted input.
+6. **Testability.** Mock external services and use PostgreSQL integration tests for database behavior.
+7. **No premature complexity.** Do not add distributed infrastructure, vector databases, or agent frameworks before they are needed.
+8. **Reproducibility.** Keep `uv.lock` committed and use migrations for schema changes.
 
 ## License
 
-Private - all rights reserved.
+Private — all rights reserved. No license for reuse is currently granted.

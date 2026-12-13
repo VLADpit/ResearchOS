@@ -7,7 +7,7 @@ validated OpenAlex records into :class:`~researchos.papers.dto.InternalPaperDTO`
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class OpenAlexAuthor(BaseModel):
@@ -50,5 +50,5 @@ class OpenAlexWork(BaseModel):
     publication_date: str | None = None
     doi: str | None = None
     abstract_inverted_index: dict[str, list[int]] | None = None
-    authorships: list[OpenAlexAuthorship] = []
+    authorships: list[OpenAlexAuthorship] = Field(default_factory=list)
     primary_location: OpenAlexLocation | None = None

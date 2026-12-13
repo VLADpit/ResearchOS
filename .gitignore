@@ -44,3 +44,4 @@ build/
 
 # OneDrive / sync artifacts
 *.~*
+.clinerules
