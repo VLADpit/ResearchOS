@@ -1,0 +1,200 @@
+{
+  "schema_version": 1,
+  "doc_id": "real-004",
+  "split": "real",
+  "pages_sha256": "370b5474e3bd5a3b6ad377204b33f75becb98751713a3e826b9fda426db30a7b",
+  "headings": [
+    {
+      "page_number": 1,
+      "start_offset": 0,
+      "end_offset": 8,
+      "line_index": 0,
+      "label": "abstract",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 9,
+      "end_offset": 19,
+      "line_index": 1,
+      "label": "unclassified",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 273,
+      "end_offset": 280,
+      "line_index": 3,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 664,
+      "end_offset": 671,
+      "line_index": 5,
+      "label": "results",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 1091,
+      "end_offset": 1101,
+      "line_index": 7,
+      "label": "conclusion",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 1357,
+      "end_offset": 1369,
+      "line_index": 9,
+      "label": "introduction",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 5459,
+      "end_offset": 5466,
+      "line_index": 14,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 5467,
+      "end_offset": 5494,
+      "line_index": 15,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 1153,
+      "end_offset": 1161,
+      "line_index": 2,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 1607,
+      "end_offset": 1622,
+      "line_index": 4,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 2928,
+      "end_offset": 2948,
+      "line_index": 7,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 5066,
+      "end_offset": 5073,
+      "line_index": 11,
+      "label": "results",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 5074,
+      "end_offset": 5109,
+      "line_index": 12,
+      "label": "results",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 5486,
+      "end_offset": 5530,
+      "line_index": 14,
+      "label": "results",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 1848,
+      "end_offset": 1875,
+      "line_index": 2,
+      "label": "results",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 5873,
+      "end_offset": 5893,
+      "line_index": 6,
+      "label": "results",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 4,
+      "start_offset": 157,
+      "end_offset": 167,
+      "line_index": 1,
+      "label": "discussion",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 4,
+      "start_offset": 3594,
+      "end_offset": 3642,
+      "line_index": 6,
+      "label": "discussion",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 5,
+      "start_offset": 2097,
+      "end_offset": 2108,
+      "line_index": 2,
+      "label": "limitations",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    }
+  ],
+  "ambiguous_lines": [],
+  "annotation_rules_version": 1
+}

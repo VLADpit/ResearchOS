@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "doc_id": "real-005",
+  "split": "real",
+  "pages_sha256": "bdaf5a04b531e8991e04c9d73b1a2766b9924fa153ff5106b8a73107cc5891ee",
+  "headings": [
+    {
+      "page_number": 1,
+      "start_offset": 0,
+      "end_offset": 8,
+      "line_index": 0,
+      "label": "abstract",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 1993,
+      "end_offset": 2005,
+      "line_index": 5,
+      "label": "introduction",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 1033,
+      "end_offset": 1054,
+      "line_index": 2,
+      "label": "materials",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 3620,
+      "end_offset": 3640,
+      "line_index": 8,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 5216,
+      "end_offset": 5223,
+      "line_index": 12,
+      "label": "results",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 2995,
+      "end_offset": 3005,
+      "line_index": 5,
+      "label": "discussion",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 4,
+      "start_offset": 3668,
+      "end_offset": 3679,
+      "line_index": 6,
+      "label": "conclusion",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 4,
+      "start_offset": 4086,
+      "end_offset": 4097,
+      "line_index": 8,
+      "label": "unclassified",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 4,
+      "start_offset": 4098,
+      "end_offset": 4118,
+      "line_index": 9,
+      "label": "unclassified",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 4,
+      "start_offset": 4119,
+      "end_offset": 4129,
+      "line_index": 10,
+      "label": "references",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    }
+  ],
+  "ambiguous_lines": [],
+  "annotation_rules_version": 1
+}

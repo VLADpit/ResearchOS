@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "doc_id": "real-002",
+  "split": "real",
+  "pages_sha256": "27a50448090e498a7c03d3a5e7df3e7d175f7351bb65f9d4f5c30fd968ce8769",
+  "headings": [
+    {
+      "page_number": 1,
+      "start_offset": 0,
+      "end_offset": 8,
+      "line_index": 0,
+      "label": "abstract",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 1940,
+      "end_offset": 1952,
+      "line_index": 5,
+      "label": "introduction",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 4328,
+      "end_offset": 4349,
+      "line_index": 10,
+      "label": "materials",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 2019,
+      "end_offset": 2026,
+      "line_index": 3,
+      "label": "results",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 3299,
+      "end_offset": 3309,
+      "line_index": 7,
+      "label": "discussion",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 2281,
+      "end_offset": 2292,
+      "line_index": 2,
+      "label": "conclusion",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 3015,
+      "end_offset": 3030,
+      "line_index": 4,
+      "label": "acknowledgements",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 3225,
+      "end_offset": 3242,
+      "line_index": 6,
+      "label": "unclassified",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 3361,
+      "end_offset": 3372,
+      "line_index": 8,
+      "label": "unclassified",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 3373,
+      "end_offset": 3393,
+      "line_index": 9,
+      "label": "unclassified",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 3394,
+      "end_offset": 3404,
+      "line_index": 10,
+      "label": "references",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    }
+  ],
+  "ambiguous_lines": [],
+  "annotation_rules_version": 1
+}

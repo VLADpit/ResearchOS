@@ -26,10 +26,22 @@ Implemented:
   corpus structure, hash, license, coverage and scenario tests in
   `tests/test_documents/test_benchmark_corpus.py`.
 
-Not implemented yet (future tasks 05.13.3–05.13.6): gold heading annotations
-(`gold.json` files), matching and metrics (`metrics.py`), report assembly
-(`report.py`), the CLI runner (`scripts/run_segmentation_benchmark.py`) and
-CI smoke tests.
+Not implemented yet (future tasks 05.13.4–05.13.6): matching and metrics
+(`metrics.py`), report assembly (`report.py`), the CLI runner
+(`scripts/run_segmentation_benchmark.py`) and CI smoke tests.
+
+Gold annotations (`gold.json`, task 05.13.3) exist for all 12 documents as a
+**draft wave**: they are produced by the deterministic builder
+`scripts/generate_gold_drafts.py` from a hand-curated heading plan (the
+builder never runs the segmenter; every span is computed by exact line
+matching against the committed `pages.json` and validated with
+`validate_gold_document`). All headings are recorded with
+`annotator: "cline-agent-draft"` and `adjudicated: false` — the human review
+and adjudication pass (specification section 4, rule 6) is still required
+before the gold is final. Genuinely disputed lines are excluded from
+matching via `ambiguous_lines`; bibliography entries, running headers and
+footers are never headings (rule 4). Tests:
+`tests/test_documents/test_benchmark_gold.py`.
 
 The evaluator lives in `benchmarks/` on purpose: it is evaluation
 infrastructure, not domain code, and never imported by `src/researchos`.

@@ -1,0 +1,186 @@
+{
+  "schema_version": 1,
+  "doc_id": "real-008",
+  "split": "real",
+  "pages_sha256": "c7a2b1405f8510eb209044370aa71540d4de5a5abf76de5984a56e73d64a3380",
+  "headings": [
+    {
+      "page_number": 1,
+      "start_offset": 0,
+      "end_offset": 8,
+      "line_index": 0,
+      "label": "abstract",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 1187,
+      "end_offset": 1202,
+      "line_index": 2,
+      "label": "introduction",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 2576,
+      "end_offset": 2591,
+      "line_index": 5,
+      "label": "related_work",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 2592,
+      "end_offset": 2614,
+      "line_index": 6,
+      "label": "related_work",
+      "level": 2,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 3410,
+      "end_offset": 3441,
+      "line_index": 8,
+      "label": "related_work",
+      "level": 2,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 4641,
+      "end_offset": 4681,
+      "line_index": 10,
+      "label": "related_work",
+      "level": 2,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 2232,
+      "end_offset": 2286,
+      "line_index": 1,
+      "label": "related_work",
+      "level": 2,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 4464,
+      "end_offset": 4482,
+      "line_index": 4,
+      "label": "unclassified",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 5694,
+      "end_offset": 5708,
+      "line_index": 6,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 4,
+      "start_offset": 699,
+      "end_offset": 732,
+      "line_index": 1,
+      "label": "methods",
+      "level": 2,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 4,
+      "start_offset": 2814,
+      "end_offset": 2880,
+      "line_index": 4,
+      "label": "methods",
+      "level": 2,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 4,
+      "start_offset": 5206,
+      "end_offset": 5262,
+      "line_index": 7,
+      "label": "methods",
+      "level": 2,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 5,
+      "start_offset": 2264,
+      "end_offset": 2278,
+      "line_index": 5,
+      "label": "experiments",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 5,
+      "start_offset": 2279,
+      "end_offset": 2291,
+      "line_index": 6,
+      "label": "experiments",
+      "level": 2,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 5,
+      "start_offset": 2991,
+      "end_offset": 3018,
+      "line_index": 8,
+      "label": "experiments",
+      "level": 2,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 5,
+      "start_offset": 4365,
+      "end_offset": 4414,
+      "line_index": 10,
+      "label": "experiments",
+      "level": 2,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 5,
+      "start_offset": 5842,
+      "end_offset": 5865,
+      "line_index": 13,
+      "label": "experiments",
+      "level": 2,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    }
+  ],
+  "ambiguous_lines": [
+    {
+      "page_number": 5,
+      "line_index": 1,
+      "note": "unnumbered title-case line inside a strictly numbered 4.x/5.x subsection scheme; subsection heading versus paragraph disputed"
+    }
+  ],
+  "annotation_rules_version": 1
+}

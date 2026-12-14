@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "doc_id": "synth-002",
+  "split": "synthetic",
+  "pages_sha256": "fc044ac60bdeaeb6545af3d4f30aec86905f2c7c66f7ad05c5003686c6c3b68f",
+  "headings": [
+    {
+      "page_number": 1,
+      "start_offset": 38,
+      "end_offset": 53,
+      "line_index": 1,
+      "label": "introduction",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 169,
+      "end_offset": 179,
+      "line_index": 4,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 38,
+      "end_offset": 48,
+      "line_index": 1,
+      "label": "results",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 38,
+      "end_offset": 51,
+      "line_index": 1,
+      "label": "references",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    }
+  ],
+  "ambiguous_lines": [],
+  "annotation_rules_version": 1
+}

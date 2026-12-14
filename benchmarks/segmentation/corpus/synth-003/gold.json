@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "doc_id": "synth-003",
+  "split": "synthetic",
+  "pages_sha256": "49ebd4b4a8c68b4d4a33dea1724126d4da43228e2837d13453fc75a0561f0441",
+  "headings": [
+    {
+      "page_number": 1,
+      "start_offset": 0,
+      "end_offset": 20,
+      "line_index": 0,
+      "label": "abstract",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 92,
+      "end_offset": 118,
+      "line_index": 2,
+      "label": "introduction",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 180,
+      "end_offset": 196,
+      "line_index": 4,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 0,
+      "end_offset": 20,
+      "line_index": 0,
+      "label": "results",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 81,
+      "end_offset": 104,
+      "line_index": 2,
+      "label": "conclusion",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    }
+  ],
+  "ambiguous_lines": [],
+  "annotation_rules_version": 1
+}

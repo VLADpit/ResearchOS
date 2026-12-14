@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "doc_id": "real-003",
+  "split": "real",
+  "pages_sha256": "fd3fa8b301693095da2564ca2a35c801e7527b3f09bff249bf01d857d7aea9c4",
+  "headings": [
+    {
+      "page_number": 1,
+      "start_offset": 0,
+      "end_offset": 8,
+      "line_index": 0,
+      "label": "abstract",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 1643,
+      "end_offset": 1655,
+      "line_index": 2,
+      "label": "introduction",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 1,
+      "start_offset": 5329,
+      "end_offset": 5341,
+      "line_index": 13,
+      "label": "related_work",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 686,
+      "end_offset": 728,
+      "line_index": 1,
+      "label": "related_work",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 2766,
+      "end_offset": 2805,
+      "line_index": 5,
+      "label": "related_work",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 4614,
+      "end_offset": 4656,
+      "line_index": 9,
+      "label": "related_work",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 2,
+      "start_offset": 5831,
+      "end_offset": 5855,
+      "line_index": 12,
+      "label": "related_work",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 714,
+      "end_offset": 725,
+      "line_index": 1,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 726,
+      "end_offset": 761,
+      "line_index": 2,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 2319,
+      "end_offset": 2337,
+      "line_index": 5,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 3311,
+      "end_offset": 3342,
+      "line_index": 8,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 3,
+      "start_offset": 5756,
+      "end_offset": 5789,
+      "line_index": 18,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 4,
+      "start_offset": 3707,
+      "end_offset": 3753,
+      "line_index": 12,
+      "label": "methods",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 4,
+      "start_offset": 5543,
+      "end_offset": 5554,
+      "line_index": 20,
+      "label": "experiments",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 4,
+      "start_offset": 5924,
+      "end_offset": 5932,
+      "line_index": 22,
+      "label": "experiments",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 5,
+      "start_offset": 2234,
+      "end_offset": 2252,
+      "line_index": 4,
+      "label": "experiments",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 5,
+      "start_offset": 2965,
+      "end_offset": 3003,
+      "line_index": 6,
+      "label": "experiments",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    },
+    {
+      "page_number": 5,
+      "start_offset": 4953,
+      "end_offset": 4975,
+      "line_index": 9,
+      "label": "experiments",
+      "level": 1,
+      "annotator": "cline-agent-draft",
+      "adjudicated": false
+    }
+  ],
+  "ambiguous_lines": [
+    {
+      "page_number": 1,
+      "line_index": 9,
+      "note": "colon-terminated sentence introducing a contribution list; heading versus body prose disputed"
+    },
+    {
+      "page_number": 4,
+      "line_index": 9,
+      "note": "short colon-terminated line introducing a displayed equation; heading versus body prose disputed"
+    }
+  ],
+  "annotation_rules_version": 1
+}
