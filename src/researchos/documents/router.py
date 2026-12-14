@@ -66,15 +66,18 @@ async def upload_document(
     paper_id: int,
     file: UploadFile = File(...),  # noqa: B008
     document_service: DocumentService = Depends(get_document_service),  # noqa: B008
-    paper_service: PaperService = Depends(get_paper_service),  # noqa: B008
 ) -> DocumentResponse:
     """Upload a PDF document for an existing paper.
 
     Accepts ``multipart/form-data`` with a single ``file`` field. The
     client-provided content type is informational only; the file content is
     signature-validated by the service.
+
+    404 when the paper does not exist: the service verifies paper existence
+    inside its own first database transaction (a separate read here would
+    autobegin a transaction on the shared request session and break the
+    service's explicit transaction boundaries).
     """
-    await _ensure_paper(paper_service, paper_id)
     document = await document_service.upload(
         paper_id=paper_id,
         original_filename=file.filename or "",

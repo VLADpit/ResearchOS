@@ -17,7 +17,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -28,6 +27,7 @@ from researchos.documents.service import (
     DuplicateDocumentError,
     FileTooLargeError,
     InvalidDocumentError,
+    PaperNotFoundError,
     UnsupportedFileTypeError,
 )
 from researchos.documents.storage import LocalStorageAdapter
@@ -90,11 +90,29 @@ def _fake_db_session() -> MagicMock:
 
     session = MagicMock()
     session.execute = AsyncMock(return_value=result)
+    # The paper existence check reads via ``session.scalar``; a truthy id
+    # stands for "paper exists". Override per test to exercise the 404 path.
+    session.scalar = AsyncMock(return_value=1)
     session.begin.return_value = _Transaction()
     return session
 
 
 class TestUploadValidation:
+    async def test_missing_paper_rejected_before_storage(self, tmp_path: Path) -> None:
+        session = _fake_db_session()
+        session.scalar = AsyncMock(return_value=None)
+        storage = LocalStorageAdapter(tmp_path / "documents")
+        service = DocumentService(session, storage)
+        with pytest.raises(PaperNotFoundError):
+            await service.upload(
+                paper_id=404,
+                original_filename="paper.pdf",
+                mime_type="application/pdf",
+                content=io.BytesIO(PDF_CONTENT),
+            )
+        # The existence check precedes the storage write: no orphan object.
+        assert list(storage.root.rglob("*.pdf")) == []
+
     async def test_empty_upload_rejected(self, tmp_path: Path) -> None:
         service = DocumentService(_fake_db_session(), LocalStorageAdapter(tmp_path / "documents"))
         with pytest.raises(InvalidDocumentError, match="empty"):
@@ -349,12 +367,12 @@ class TestUploadPersistence:
         count = await pg_session.scalar(select(func.count()).select_from(Document))
         assert count == 0
 
-    async def test_db_failure_after_storage_keeps_physical_object(
+    async def test_missing_paper_raises_and_stores_nothing(
         self, pg_session: AsyncSession, tmp_path: Path
     ) -> None:
         storage = LocalStorageAdapter(tmp_path / "documents")
         service = DocumentService(pg_session, storage)
-        with pytest.raises(IntegrityError):
+        with pytest.raises(PaperNotFoundError):
             await service.upload(
                 paper_id=999999,
                 original_filename="paper.pdf",
@@ -362,12 +380,44 @@ class TestUploadPersistence:
                 content=io.BytesIO(PDF_CONTENT),
             )
 
-        # Orphan-file strategy: the stored object is kept for reuse; the
-        # database row was never created.
+        # The existence check runs inside the service's own read transaction
+        # before storage: no orphan physical object is created, no document
+        # row exists and the session stays usable afterwards.
         checksum = hashlib.sha256(PDF_CONTENT).hexdigest()
-        assert storage.exists(checksum)
+        assert not storage.exists(checksum)
         count = await pg_session.scalar(select(func.count()).select_from(Document))
         assert count == 0
+        assert await pg_session.scalar(select(1)) == 1
+
+    async def test_db_failure_after_storage_rolls_back_and_keeps_object(
+        self, pg_session: AsyncSession, tmp_path: Path
+    ) -> None:
+        paper = await _create_paper(pg_session)
+        storage = LocalStorageAdapter(tmp_path / "documents")
+        service = DocumentService(pg_session, storage)
+
+        class FailingStatusRepository(DocumentRepository):
+            """Fails after the insert so the write transaction must roll back."""
+
+            async def update_status(self, document_id: int, status: object) -> None:
+                raise RuntimeError("simulated persistence failure")
+
+        service._repository = FailingStatusRepository(pg_session)
+        with pytest.raises(RuntimeError, match="simulated persistence failure"):
+            await service.upload(
+                paper_id=paper.id,
+                original_filename="paper.pdf",
+                mime_type=None,
+                content=io.BytesIO(PDF_CONTENT),
+            )
+
+        # The failed write transaction rolled back: no document row survives,
+        # while the already stored physical object is kept for reuse.
+        count = await pg_session.scalar(select(func.count()).select_from(Document))
+        assert count == 0
+        checksum = hashlib.sha256(PDF_CONTENT).hexdigest()
+        assert storage.exists(checksum)
+        assert await pg_session.scalar(select(1)) == 1
 
     async def test_no_transaction_open_during_storage(
         self, pg_session: AsyncSession, tmp_path: Path

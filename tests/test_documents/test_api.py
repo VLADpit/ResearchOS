@@ -6,6 +6,7 @@ LocalStorageAdapter rooted in tmp_path so no test ever touches the real
 project storage directory. Synthetic PDF bytes are used throughout.
 """
 
+import hashlib
 import io
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -13,9 +14,12 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from researchos.api.deps import get_document_service, get_paper_service
+from researchos.documents.models import Document
+from researchos.documents.repository import DocumentRepository
 from researchos.documents.service import DocumentService
 from researchos.documents.storage import LocalStorageAdapter
 from researchos.documents.storage.base import StorageError
@@ -179,6 +183,96 @@ class TestUploadEndpoint:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             response = await _upload(client, paper.id)
         assert response.status_code == 503
+        app.dependency_overrides.clear()
+
+
+class TestUploadTransactionBoundary:
+    """Regression tests for the upload transaction boundary (autobegin).
+
+    Historically the router ran a paper-existence SELECT through
+    ``PaperService`` before ``DocumentService.upload()`` opened its own
+    ``session.begin()`` on the same shared request session; against a real
+    PostgreSQL session that raised ``InvalidRequestError``. The existence
+    check now lives inside the service's own first (read) transaction, so
+    the real HTTP path (a SELECT before the write) is transaction-safe.
+    """
+
+    async def test_upload_after_select_on_shared_session_succeeds(
+        self, doc_client, pg_session: AsyncSession
+    ) -> None:
+        client, _ = doc_client
+        paper = await _create_paper(pg_session)
+        paper_id = paper.id  # snapshot before rollback expires the ORM object
+        # Reproduce the historical sequence: a plain SELECT autobegins a
+        # transaction on the shared session. Ending it the way the
+        # per-request session lifecycle does must leave upload unaffected.
+        assert await pg_session.scalar(select(Paper.id).where(Paper.id == paper_id)) is not None
+        assert pg_session.in_transaction()
+        await pg_session.rollback()
+
+        response = await _upload(client, paper_id)
+
+        # A successful upload commits both transactions and leaves none open.
+        assert response.status_code == 201
+        assert not pg_session.in_transaction()
+
+    async def test_missing_paper_returns_404_and_writes_nothing(
+        self, doc_client, pg_session: AsyncSession
+    ) -> None:
+        client, storage = doc_client
+        response = await _upload(client, 999999)
+
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Paper not found."
+        # The read transaction of the existence check committed and closed.
+        assert not pg_session.in_transaction()
+        count = await pg_session.scalar(select(func.count()).select_from(Document))
+        assert count == 0
+        # The existence check precedes the storage write: no orphan object.
+        assert list(storage.root.rglob("*.pdf")) == []
+
+    async def test_repeated_upload_returns_409_and_keeps_one_row(
+        self, doc_client, pg_session: AsyncSession
+    ) -> None:
+        client, _ = doc_client
+        paper = await _create_paper(pg_session)
+        assert (await _upload(client, paper.id)).status_code == 201
+
+        duplicate = await _upload(client, paper.id, filename="copy.pdf")
+
+        assert duplicate.status_code == 409
+        # The conflicting write transaction rolled back and closed.
+        assert not pg_session.in_transaction()
+        count = await pg_session.scalar(select(func.count()).select_from(Document))
+        assert count == 1
+
+    async def test_failure_inside_write_transaction_rolls_back(
+        self, pg_session: AsyncSession, tmp_path: Path
+    ) -> None:
+        paper = await _create_paper(pg_session)
+        storage = LocalStorageAdapter(tmp_path / "documents")
+        document_service = DocumentService(pg_session, storage)
+
+        class FailingStatusRepository(DocumentRepository):
+            """Fails after the insert so the write transaction must roll back."""
+
+            async def update_status(self, document_id: int, status: object) -> None:
+                raise RuntimeError("simulated failure inside write transaction")
+
+        document_service._repository = FailingStatusRepository(pg_session)
+        app = _build_app(PaperService(pg_session, FakeProvider()), document_service)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            with pytest.raises(RuntimeError, match="simulated failure"):
+                await _upload(client, paper.id)
+
+        # The insert was rolled back with the failed transaction and the
+        # session stays usable; the already stored object is kept for reuse.
+        assert not pg_session.in_transaction()
+        count = await pg_session.scalar(select(func.count()).select_from(Document))
+        assert count == 0
+        assert await pg_session.scalar(select(1)) == 1
+        checksum = hashlib.sha256(PDF_CONTENT).hexdigest()
+        assert storage.exists(checksum)
         app.dependency_overrides.clear()
 
 

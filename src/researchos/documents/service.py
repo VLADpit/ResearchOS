@@ -5,17 +5,21 @@ physical file storage and Document persistence. It is independent of
 FastAPI: validation failures raise typed service exceptions and mapping to
 HTTP status codes is the API layer's responsibility.
 
-Sequence per upload: validate and spool the incoming stream (bounded
-memory), compute SHA-256 incrementally, store the physical object through
+Sequence per upload: verify the referenced paper exists (short read
+transaction), validate and spool the incoming stream (bounded memory),
+compute SHA-256 incrementally, store the physical object through
 the :class:`~researchos.documents.storage.base.StorageAdapter`, then open
 one explicit database transaction that atomically creates the Document,
 marks a new row as ``pending`` and commits. No database transaction is
 open while reading the upload or writing the physical file.
 
-Like :class:`~researchos.papers.service.PaperService`, ``upload`` starts an
-explicit transaction with ``session.begin()`` and therefore requires a
-session that is free of an already-open transaction (per-request session
-lifecycle).
+``upload`` opens explicit transactions with ``session.begin()`` and
+therefore requires a session that is free of an already-open transaction
+(per-request session lifecycle). In particular, the router must not run its
+own paper-existence read before calling ``upload``: such a SELECT would
+autobegin a transaction on the shared request session and the service's
+``session.begin()`` would raise ``InvalidRequestError``. The existence
+check therefore lives inside the service's own first (read) transaction.
 """
 
 import asyncio
@@ -23,11 +27,13 @@ import hashlib
 import tempfile
 from typing import BinaryIO, cast
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from researchos.documents.models import Document, DocumentStatus, ExtractionResult
 from researchos.documents.repository import DocumentRepository, ExtractionResultRepository
 from researchos.documents.storage.base import StorageAdapter, build_storage_key
+from researchos.papers.models import Paper
 
 _MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
 _SPOOL_MEMORY_LIMIT_BYTES = 1024 * 1024
@@ -60,6 +66,14 @@ class UnsupportedFileTypeError(DocumentServiceError):
 
 class DuplicateDocumentError(DocumentServiceError):
     """Raised when the same file is already attached to the same paper."""
+
+
+class PaperNotFoundError(DocumentServiceError):
+    """Raised when an upload references a paper that does not exist locally.
+
+    The API layer maps it to HTTP 404; keeping it a service-level error
+    preserves the FastAPI-free service boundary.
+    """
 
 
 class DocumentService:
@@ -96,6 +110,7 @@ class DocumentService:
             The persisted Document with ``pending`` status.
 
         Raises:
+            PaperNotFoundError: no local paper carries ``paper_id``.
             InvalidDocumentError: empty upload or empty sanitized filename.
             FileTooLargeError: upload exceeds 50 MiB (enforced while
                 copying, not after).
@@ -104,6 +119,11 @@ class DocumentService:
             DuplicateDocumentError: ``(paper_id, sha256_checksum)`` already
                 exists; the existing record is left untouched.
         """
+        # The paper existence check runs before any storage write so a
+        # missing paper never leaves an orphan physical object behind, and
+        # its 404 keeps precedence over upload-level validation (matching
+        # the previous router-level check order).
+        await self._ensure_paper_exists(paper_id)
         filename = self._sanitize_filename(original_filename)
         # All synchronous file work (reading the upload, spooling, hashing,
         # signature validation and the physical storage write) runs in a
@@ -129,6 +149,23 @@ class DocumentService:
         if pending is None:
             raise RuntimeError(f"document {document.id} vanished right after creation")
         return pending
+
+    async def _ensure_paper_exists(self, paper_id: int) -> None:
+        """Verify the referenced paper exists inside a short read transaction.
+
+        The check runs inside its own ``session.begin()`` block so the block
+        closes (commits) before the write transaction opens. Reading via the
+        session's autobegin instead would leave a transaction open on the
+        shared request session, and the subsequent ``session.begin()`` in
+        :meth:`upload` would raise ``InvalidRequestError``.
+
+        Raises:
+            PaperNotFoundError: no local paper carries *paper_id*.
+        """
+        async with self._session.begin():
+            exists = await self._session.scalar(select(Paper.id).where(Paper.id == paper_id))
+        if exists is None:
+            raise PaperNotFoundError(f"paper {paper_id} does not exist")
 
     def _store_upload(self, content: BinaryIO) -> tuple[str, int]:
         """Validate, spool and store the upload; runs inside a worker thread.

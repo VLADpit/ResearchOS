@@ -23,6 +23,7 @@ from researchos.documents.service import (
     DuplicateDocumentError,
     FileTooLargeError,
     InvalidDocumentError,
+    PaperNotFoundError,
     UnsupportedFileTypeError,
 )
 from researchos.documents.storage.base import StorageError
@@ -48,6 +49,7 @@ _PROVIDER_UNAVAILABLE_DETAIL = "Upstream provider is currently unavailable."
 _PROVIDER_RATE_LIMIT_DETAIL = "Upstream provider rate limit exceeded; please retry later."
 _PROVIDER_ERROR_DETAIL = "Upstream provider request failed."
 _DUPLICATE_DOCUMENT_DETAIL = "A document with this file is already attached to the paper."
+_PAPER_NOT_FOUND_DETAIL = "Paper not found."
 _FILE_TOO_LARGE_DETAIL = "Uploaded file exceeds the maximum allowed size."
 _UNSUPPORTED_FILE_TYPE_DETAIL = "Uploaded file is not a supported PDF document."
 _INVALID_DOCUMENT_DETAIL = "Invalid document upload."
@@ -121,6 +123,23 @@ async def handle_provider_gateway_error(
     return JSONResponse(
         status_code=status.HTTP_502_BAD_GATEWAY,
         content={"detail": _PROVIDER_ERROR_DETAIL},
+    )
+
+
+async def handle_paper_not_found_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`PaperNotFoundError` to HTTP 404.
+
+    Raised by :meth:`DocumentService.upload` when the referenced paper does
+    not exist; the check runs inside the service's own transaction so the
+    router never autobegins one on the shared request session.
+    """
+    _log_domain_error("Paper not found error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": _PAPER_NOT_FOUND_DETAIL},
     )
 
 
@@ -243,6 +262,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ProviderClientError, handle_provider_gateway_error)
     app.add_exception_handler(ProviderAuthError, handle_provider_gateway_error)
     app.add_exception_handler(ProviderError, handle_provider_gateway_error)
+    app.add_exception_handler(PaperNotFoundError, handle_paper_not_found_error)
     app.add_exception_handler(DuplicateDocumentError, handle_duplicate_document_error)
     app.add_exception_handler(FileTooLargeError, handle_file_too_large_error)
     app.add_exception_handler(UnsupportedFileTypeError, handle_unsupported_file_type_error)
