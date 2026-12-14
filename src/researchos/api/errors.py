@@ -26,6 +26,11 @@ from researchos.documents.service import (
     UnsupportedFileTypeError,
 )
 from researchos.documents.storage.base import StorageError
+from researchos.documents.structuring.exceptions import (
+    ExtractionResultNotFoundError,
+    InvalidExtractionPagesError,
+    StructuringRunError,
+)
 from researchos.papers.service import ServiceValidationError
 from researchos.providers.openalex import (
     ProviderAuthError,
@@ -47,6 +52,9 @@ _FILE_TOO_LARGE_DETAIL = "Uploaded file exceeds the maximum allowed size."
 _UNSUPPORTED_FILE_TYPE_DETAIL = "Uploaded file is not a supported PDF document."
 _INVALID_DOCUMENT_DETAIL = "Invalid document upload."
 _STORAGE_UNAVAILABLE_DETAIL = "Document storage is currently unavailable."
+_EXTRACTION_RESULT_NOT_FOUND_DETAIL = "Extraction result not found."
+_INVALID_EXTRACTION_PAGES_DETAIL = "Stored extraction pages are invalid."
+_STRUCTURING_FAILED_DETAIL = "Document structuring failed."
 
 
 def _log_domain_error(source: str, exc: BaseException) -> None:
@@ -181,6 +189,51 @@ async def handle_storage_error(
     )
 
 
+async def handle_extraction_result_not_found_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`ExtractionResultNotFoundError` to HTTP 404."""
+    _log_domain_error("Extraction result not found error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": _EXTRACTION_RESULT_NOT_FOUND_DETAIL},
+    )
+
+
+async def handle_invalid_extraction_pages_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`InvalidExtractionPagesError` to HTTP 422.
+
+    Malformed stored page data is a content problem, not an availability
+    problem; the message stays generic because page text is untrusted.
+    """
+    _log_domain_error("Invalid extraction pages error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": _INVALID_EXTRACTION_PAGES_DETAIL},
+    )
+
+
+async def handle_structuring_run_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`StructuringRunError` to HTTP 500.
+
+    Segmentation or serialization failures are internal errors: the original
+    exception is logged server-side and only a fixed, safe message is
+    returned.
+    """
+    _log_domain_error("Structuring run error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": _STRUCTURING_FAILED_DETAIL},
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register all domain exception handlers on the application."""
     app.add_exception_handler(ServiceValidationError, handle_service_validation_error)
@@ -195,3 +248,8 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(UnsupportedFileTypeError, handle_unsupported_file_type_error)
     app.add_exception_handler(InvalidDocumentError, handle_invalid_document_error)
     app.add_exception_handler(StorageError, handle_storage_error)
+    app.add_exception_handler(
+        ExtractionResultNotFoundError, handle_extraction_result_not_found_error
+    )
+    app.add_exception_handler(InvalidExtractionPagesError, handle_invalid_extraction_pages_error)
+    app.add_exception_handler(StructuringRunError, handle_structuring_run_error)

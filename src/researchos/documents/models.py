@@ -141,3 +141,58 @@ class ExtractionResult(Base):
     warnings: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
     )
+
+
+class StructuredExtraction(Base):
+    """Append-only structural segmentation artifact for one extraction result.
+
+    A row records one successful structuring run over the exact page text
+    stored in the referenced :class:`ExtractionResult`. The owning document is
+    deliberately **not** stored here: it is always reachable through
+    ``extraction_results.document_id``, so a StructuredExtraction can never
+    reference a document that does not own its source extraction.
+
+    Append-only by design: there is no ``updated_at``, no mutable "latest"
+    flag and no delete/update semantics. Re-running the same algorithm over
+    the same input is deduplicated by the
+    ``uq_structured_extractions_dedupe`` unique constraint on
+    ``(source_extraction_id, structurer_name, structurer_version,
+    input_sha256)``, while different structurer versions or different inputs
+    always add new rows, preserving history. The latest result for a document
+    is computed by ordering on ``created_at DESC, id DESC``.
+    """
+
+    __tablename__ = "structured_extractions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_extraction_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("extraction_results.id", ondelete="RESTRICT"), nullable=False
+    )
+    structurer_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    structurer_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    # SHA-256 of the exact input data the structuring ran over; CHECK
+    # constraint enforces 64 lowercase hex characters at the database level.
+    input_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    structured_data: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    warnings: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "source_extraction_id",
+            "structurer_name",
+            "structurer_version",
+            "input_sha256",
+            name="uq_structured_extractions_dedupe",
+        ),
+        CheckConstraint(
+            "input_sha256 ~ '^[0-9a-f]{64}$'",
+            name="ck_structured_extractions_input_sha256_format",
+        ),
+    )

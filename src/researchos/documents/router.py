@@ -9,7 +9,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 
-from researchos.api.deps import get_document_service, get_paper_service
+from researchos.api.deps import (
+    get_document_service,
+    get_paper_service,
+    get_structuring_service,
+)
 from researchos.documents.schemas import (
     DocumentListResponse,
     DocumentResponse,
@@ -17,8 +21,14 @@ from researchos.documents.schemas import (
     ExtractionHistoryResponse,
     ExtractionResultResponse,
     LatestExtractionResponse,
+    LatestStructuredExtractionResponse,
+    StructuredExtractionListResponse,
+    StructuredExtractionResponse,
+    StructuredExtractionSummaryResponse,
+    StructureExtractionResponse,
 )
 from researchos.documents.service import DocumentService
+from researchos.documents.structuring.service import StructuringService
 from researchos.papers.service import PaperService
 
 # Routes nested under the /papers prefix.
@@ -174,3 +184,113 @@ async def get_extraction(
             detail="Extraction result not found.",
         )
     return ExtractionResultResponse.model_validate(result)
+
+
+@documents_router.post(
+    "/{document_id}/extractions/{extraction_id}/structure",
+    response_model=StructureExtractionResponse,
+)
+async def structure_extraction(
+    document_id: int,
+    extraction_id: int,
+    structuring_service: StructuringService = Depends(get_structuring_service),  # noqa: B008
+) -> StructureExtractionResponse:
+    """Run structural segmentation over one extraction result and store it.
+
+    404 when the document does not exist, when the extraction does not
+    exist, or when it belongs to a different document: the service verifies
+    the ``(document_id, extraction_id)`` scope inside its own first database
+    transaction (a separate read here would autobegin a transaction and
+    break the service's explicit transaction boundaries). The run itself is
+    idempotent: repeating it for the same structurer version and input hash
+    returns the existing artifact with ``inserted`` set to ``false``.
+    """
+    record, inserted = await structuring_service.structure_extraction(
+        extraction_id, document_id=document_id
+    )
+    return StructureExtractionResponse(
+        extraction=StructuredExtractionResponse.model_validate(record),
+        inserted=inserted,
+    )
+
+
+@documents_router.get(
+    "/{document_id}/structured-extractions",
+    response_model=StructuredExtractionListResponse,
+)
+async def list_structured_extractions(
+    document_id: int,
+    document_service: DocumentService = Depends(get_document_service),  # noqa: B008
+    structuring_service: StructuringService = Depends(get_structuring_service),  # noqa: B008
+    page: Annotated[int, Query(ge=1, description="1-based page number.")] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100, description="Results per page (1..100).")] = 20,
+) -> StructuredExtractionListResponse:
+    """List stored structuring artifacts of a document, newest first.
+
+    404 when the document does not exist. The compact summary schema omits
+    the full ``structured_data`` payload; each item's ``id`` identifies a
+    specific artifact for full retrieval.
+    """
+    await _ensure_document(document_service, document_id)
+    items, total = await structuring_service.list_for_document(
+        document_id, page=page, per_page=per_page
+    )
+    return StructuredExtractionListResponse(
+        items=[StructuredExtractionSummaryResponse.model_validate(item) for item in items],
+        total=total,
+        page=page,
+        per_page=per_page,
+    )
+
+
+# The literal /latest route must be declared before the /{id} route so
+# "latest" is never parsed as a structured-extraction id.
+@documents_router.get(
+    "/{document_id}/structured-extractions/latest",
+    response_model=LatestStructuredExtractionResponse,
+)
+async def get_latest_structured_extraction(
+    document_id: int,
+    document_service: DocumentService = Depends(get_document_service),  # noqa: B008
+    structuring_service: StructuringService = Depends(get_structuring_service),  # noqa: B008
+) -> LatestStructuredExtractionResponse:
+    """Return the newest structuring artifact of a document.
+
+    404 when the document does not exist. When no artifact has ever been
+    stored for the document, the response is
+    ``{"available": false, "extraction": null}`` with HTTP 200.
+    """
+    await _ensure_document(document_service, document_id)
+    record = await structuring_service.get_latest_for_document(document_id)
+    if record is None:
+        return LatestStructuredExtractionResponse(available=False, extraction=None)
+    return LatestStructuredExtractionResponse(
+        available=True,
+        extraction=StructuredExtractionResponse.model_validate(record),
+    )
+
+
+@documents_router.get(
+    "/{document_id}/structured-extractions/{structured_extraction_id}",
+    response_model=StructuredExtractionResponse,
+)
+async def get_structured_extraction(
+    document_id: int,
+    structured_extraction_id: int,
+    document_service: DocumentService = Depends(get_document_service),  # noqa: B008
+    structuring_service: StructuringService = Depends(get_structuring_service),  # noqa: B008
+) -> StructuredExtractionResponse:
+    """Return one specific structuring artifact with its full payload.
+
+    404 when the document does not exist, when the artifact does not exist,
+    or when it belongs to a different document (the lookup is scoped through
+    the artifact's source extraction).
+    """
+    await _ensure_document(document_service, document_id)
+    record = await structuring_service.get_for_document(document_id, structured_extraction_id)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Structured extraction not found.",
+        )
+    return StructuredExtractionResponse.model_validate(record)

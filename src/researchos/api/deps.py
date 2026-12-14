@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from researchos.documents.service import DocumentService
 from researchos.documents.storage.base import StorageAdapter
+from researchos.documents.structuring import HeuristicSegmenter, StructuringService
 from researchos.papers.service import PaperService
 from researchos.providers.base import PaperProvider
 
@@ -30,6 +31,7 @@ __all__ = [
     "get_provider",
     "get_session",
     "get_storage",
+    "get_structuring_service",
 ]
 
 
@@ -74,3 +76,15 @@ async def get_document_service(
     """Build a :class:`DocumentService` bound to the request session."""
     storage = get_storage(request)
     yield DocumentService(session, storage)
+
+
+async def get_structuring_service(
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> AsyncIterator[StructuringService]:
+    """Build a :class:`StructuringService` bound to the request session.
+
+    The heuristic segmenter is stateless and deterministic, so one instance
+    per request is cheap and needs no application-scoped lifecycle (unlike
+    the provider and storage adapter, which own external resources).
+    """
+    yield StructuringService(session, HeuristicSegmenter())

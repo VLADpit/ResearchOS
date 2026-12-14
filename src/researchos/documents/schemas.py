@@ -9,6 +9,7 @@ a stable, safe classification of failures.
 """
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -144,3 +145,92 @@ class LatestExtractionResponse(BaseModel):
 
     available: bool
     extraction: ExtractionResultResponse | None = None
+
+
+class StructuredWarningResponse(BaseModel):
+    """A structured, non-fatal structuring warning.
+
+    Mirrors the persisted structuring ``warnings`` JSON structure exactly
+    (same shape as :class:`ExtractionWarningResponse`, kept separate because
+    the structuring payload contract is owned by the structuring layer).
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    code: str
+    message: str
+    page_number: int | None = None
+
+
+class StructuredExtractionResponse(BaseModel):
+    """One structuring artifact with its full structured payload.
+
+    Field names map onto the ``StructuredExtraction`` columns:
+    ``structured_data`` is the exact JSONB payload rendered by the
+    serialization contract (sections, paragraphs and provenance spans), and
+    ``warnings`` is stored in its own column and never duplicated inside the
+    payload. Internal ownership data is absent by construction: the owning
+    document is reachable only through the URL path.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    source_extraction_id: int
+    structurer_name: str
+    structurer_version: str
+    input_sha256: str
+    created_at: datetime
+    structured_data: dict[str, Any]
+    warnings: list[StructuredWarningResponse]
+
+
+class StructuredExtractionSummaryResponse(BaseModel):
+    """Compact artifact metadata for listings.
+
+    ``structured_data`` and ``warnings`` are deliberately omitted to keep the
+    list response small; ``id`` is the stable identifier for retrieving the
+    full artifact via ``GET
+    /api/v1/documents/{document_id}/structured-extractions/{id}``.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    source_extraction_id: int
+    structurer_name: str
+    structurer_version: str
+    input_sha256: str
+    created_at: datetime
+
+
+class StructuredExtractionListResponse(BaseModel):
+    """Pagination envelope for structured-extraction listings."""
+
+    items: list[StructuredExtractionSummaryResponse]
+    total: int
+    page: int
+    per_page: int
+
+
+class LatestStructuredExtractionResponse(BaseModel):
+    """Latest-artifact envelope with an explicit availability flag.
+
+    ``available`` is ``false`` when the document has no stored structuring
+    artifact yet; ``extraction`` is then ``null``.
+    """
+
+    available: bool
+    extraction: StructuredExtractionResponse | None = None
+
+
+class StructureExtractionResponse(BaseModel):
+    """Response of a structuring run: the artifact plus the insertion flag.
+
+    ``inserted`` is ``true`` exactly when this call stored a new artifact; a
+    repeated identical run (same structurer version and input hash) returns
+    the existing record with ``inserted`` set to ``false``.
+    """
+
+    extraction: StructuredExtractionResponse
+    inserted: bool

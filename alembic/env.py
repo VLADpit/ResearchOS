@@ -10,7 +10,11 @@ from researchos.core.database import Base
 
 # Import ORM models explicitly so Base.metadata is complete for autogenerate
 # regardless of which application modules happen to be imported elsewhere.
-from researchos.documents.models import Document, ExtractionResult  # noqa: F401
+from researchos.documents.models import (  # noqa: F401
+    Document,
+    ExtractionResult,
+    StructuredExtraction,
+)
 from researchos.papers.models import Paper  # noqa: F401
 
 # Alembic config object

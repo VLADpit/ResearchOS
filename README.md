@@ -218,7 +218,10 @@ Implemented endpoints (versioned under `/api/v1`):
 | | `GET` | `/api/v1/documents/{document_id}/extraction` | Latest successful extraction result |
 | | `GET` | `/api/v1/documents/{document_id}/extractions` | Extraction run history (newest first) |
 | | `GET` | `/api/v1/documents/{document_id}/extractions/{extraction_id}` | One specific extraction result |
-
+| | `POST` | `/api/v1/documents/{document_id}/extractions/{extraction_id}/structure` | Run structural segmentation over one extraction result (idempotent) |
+| | `GET` | `/api/v1/documents/{document_id}/structured-extractions` | Paginated list of stored structuring artifacts (summaries, newest first) |
+| | `GET` | `/api/v1/documents/{document_id}/structured-extractions/latest` | Latest structuring artifact or `{"available": false}` |
+| | `GET` | `/api/v1/documents/{document_id}/structured-extractions/{structured_extraction_id}` | One specific structuring artifact with its full payload |
 #### `POST /api/v1/papers/{paper_id}/documents`
 
 Accepts `multipart/form-data` with a single `file` field:
