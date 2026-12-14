@@ -15,6 +15,8 @@ dependencies = [
     "httpx>=0.29.0",
     "pydantic>=2.0.0",
     "pydantic-settings>=2.16.4",
+    "pypdf>=7.3.1",
+    "python-multipart>=0.0.34",
     "sqlalchemy>=2.1.10",
     "uvicorn[standard]>=0.56.0",
 ]

@@ -74,9 +74,82 @@ Implemented:
 - Content-addressed file storage abstraction (`StorageAdapter`) with a local
   filesystem implementation, SHA-256 verification, atomic writes and a
   persistent Docker volume.
+- `DocumentService` PDF ingestion (validation, streaming SHA-256, non-blocking
+  file I/O in a worker thread) and the Document API (upload, list, retrieval).
+- PDF extraction engine (`src/researchos/documents/extraction/`): a synchronous,
+  infrastructure-free parser layer.
 
-Planned (not yet implemented): PDF upload API, PDF text extraction,
-processing orchestration and document retrieval endpoints.
+Planned (not yet implemented): processing orchestration (worker that runs the
+extraction engine and persists `ExtractionResult`), automatic status
+transitions and document retrieval of extracted content.
+
+### PDF Extraction Engine
+
+The extraction engine is an isolated, parser-independent layer. It does not
+run automatically after upload: documents remain in `pending` status until a
+future processing worker invokes an extractor.
+
+- **Interface** — `PdfExtractor` (`typing.Protocol`) in
+  `extraction/base.py`: a single synchronous method
+  `extract(content: BinaryIO) -> ExtractedDocumentDTO`. Extractors must not
+  touch the database, storage, document status, HTTP or FastAPI; a future
+  worker can run them in a thread pool or a separate process.
+- **Current implementation** — `PypdfExtractor` backed by `pypdf`, returning:
+  - per-page text in original order (1-based page numbers, empty pages kept);
+  - JSON-safe metadata (`title`, `author`, `subject`, `creator`, `producer`,
+    `creation_date`, `modification_date`; absent fields are `None`);
+  - the actual installed parser version (never hardcoded);
+  - structured warnings with stable codes: `page_empty`, `page_no_text`,
+    `page_extraction_failed`, `metadata_missing`.
+- **DTO** — `ExtractedDocumentDTO` (`parser_name`, `parser_version`,
+  `page_count`, `extracted_metadata`, `pages`, `warnings`) maps directly onto
+  the `ExtractionResult` columns and serializes to JSONB-compatible payloads
+  via `dataclasses.asdict`.
+- **Errors** — `PdfExtractionError` base with `InvalidPdfError`,
+  `EncryptedPdfError` (no password guessing) and `PdfReadError`; encrypted or
+  unreadable PDFs raise instead of returning partial results, while
+  single-page extraction failures degrade to warnings.
+
+### Document API
+
+Implemented endpoints (versioned under `/api/v1`):
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `/api/v1/papers/{paper_id}/documents` | Upload a PDF for an existing paper |
+| `GET` | `/api/v1/papers/{paper_id}/documents` | List documents attached to a paper |
+| `GET` | `/api/v1/documents/{document_id}` | Retrieve one document by ID |
+
+#### `POST /api/v1/papers/{paper_id}/documents`
+
+Accepts `multipart/form-data` with a single `file` field:
+
+```powershell
+curl.exe -F "file=@paper.pdf" http://localhost:8000/api/v1/papers/1/documents
+```
+
+- The file content is signature-validated as PDF; the client-provided
+  content type is informational only.
+- Maximum upload size: 50 MiB (enforced while streaming).
+- The same PDF uploaded twice for the same paper is rejected as a duplicate;
+  the same PDF for different papers is allowed and reuses one physical
+  object.
+- After a successful upload the document receives `pending` status;
+  processing/extraction is not implemented yet.
+
+Status codes:
+
+| Status | Meaning |
+|---|---|
+| 201 | Document created (`status: "pending"`) |
+| 404 | Paper not found |
+| 409 | Duplicate document for this paper |
+| 413 | File exceeds the 50 MiB limit |
+| 415 | File is not a PDF |
+| 422 | Empty or otherwise invalid upload |
+| 503 | Document storage infrastructure unavailable |
+
+Responses never expose physical storage paths or internal storage keys.
 
 ### Paper Discovery API
 
@@ -208,6 +281,15 @@ ResearchOS/
 │       │   ├── __init__.py
 │       │   ├── models.py
 │       │   ├── repository.py
+│       │   ├── router.py
+│       │   ├── schemas.py
+│       │   ├── service.py
+│       │   ├── extraction/
+│       │   │   ├── __init__.py
+│       │   │   ├── base.py
+│       │   │   ├── dto.py
+│       │   │   ├── exceptions.py
+│       │   │   └── pypdf_extractor.py
 │       │   └── storage/
 │       │       ├── __init__.py
 │       │       ├── base.py
@@ -253,6 +335,7 @@ This tree describes the intended current layout. Update it when modules are adde
 | HTTP client | httpx |
 | ORM | SQLAlchemy 2 async |
 | Database | PostgreSQL |
+| PDF parsing | pypdf |
 | Migrations | Alembic |
 | Testing | pytest |
 | Linting and formatting | Ruff |

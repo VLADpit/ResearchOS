@@ -38,20 +38,25 @@ class DocumentRepository:
         file_size_bytes: int,
         sha256_checksum: str,
         storage_key: str,
-    ) -> Document:
-        """Insert a document, returning the existing record on duplicates.
+    ) -> tuple[Document, bool]:
+        """Insert a document, atomically reporting whether it was inserted.
 
         The checksum is normalized to lowercase (same validation as the
-        storage layer) before insertion. A plain
-        ``INSERT ... ON CONFLICT (uq_documents_paper_sha256) DO NOTHING``
-        followed by a re-fetch implements first-write-wins deduplication:
-        an already existing ``(paper_id, sha256_checksum)`` record is
-        returned instead of raising. Unrelated integrity failures (for
-        example an invalid paper foreign key or a violated CHECK
-        constraint) are not targeted by the conflict clause and propagate
-        as ``IntegrityError``. Under READ COMMITTED the re-fetch sees rows
-        committed by concurrent transactions, so concurrent duplicate
-        creation is safe. Does not commit.
+        storage layer) before insertion.
+
+        A single ``INSERT ... ON CONFLICT (uq_documents_paper_sha256) DO
+        NOTHING ... RETURNING`` implements first-write-wins deduplication
+        atomically: PostgreSQL returns the row only when this call actually
+        inserted it, so ``inserted`` is ``True`` exactly for new rows and
+        ``False`` for a conflicting previous or concurrent record. This
+        avoids the race inherent in a separate existence-check SELECT and
+        is safe under READ COMMITTED: the conflicting statement waits for
+        the other transaction, then the fallback SELECT observes the row it
+        committed.
+
+        Unrelated integrity failures (for example an invalid paper foreign
+        key or a violated CHECK constraint) are not targeted by the conflict
+        clause and propagate as ``IntegrityError``. Does not commit.
         """
         normalized = validate_checksum(sha256_checksum)
         row: dict[str, object] = {
@@ -66,21 +71,25 @@ class DocumentRepository:
             pg_insert(Document)
             .values(row)
             .on_conflict_do_nothing(constraint="uq_documents_paper_sha256")
+            .returning(Document)
         )
-        await self._session.execute(insert_stmt)
+        result = await self._session.execute(insert_stmt)
+        inserted = result.scalar_one_or_none()
+        if inserted is not None:
+            return inserted, True
 
-        result = await self._session.execute(
+        existing = await self._session.execute(
             select(Document).where(
                 Document.paper_id == paper_id,
                 Document.sha256_checksum == normalized,
             )
         )
-        document = result.scalar_one_or_none()
+        document = existing.scalar_one_or_none()
         if document is None:
             raise RuntimeError(
                 f"document missing after insert (paper_id={paper_id}, sha256={normalized[:12]}...)"
             )
-        return document
+        return document, False
 
     async def get_by_id(self, document_id: int) -> Document | None:
         """Return the document with the given primary key, or ``None``.

@@ -50,8 +50,9 @@ class TestDocumentRepositoryBasics:
     async def test_create_and_retrieve(self, pg_session: AsyncSession) -> None:
         paper = await _create_paper(pg_session)
         repo = DocumentRepository(pg_session)
-        document = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
+        document, inserted = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
 
+        assert inserted is True
         assert document.id is not None
         assert document.status == DocumentStatus.UPLOADED
         assert document.attempts == 0
@@ -67,7 +68,7 @@ class TestDocumentRepositoryBasics:
     async def test_get_by_paper_and_checksum(self, pg_session: AsyncSession) -> None:
         paper = await _create_paper(pg_session)
         repo = DocumentRepository(pg_session)
-        document = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
+        document, _ = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
 
         found = await repo.get_by_paper_and_checksum(paper.id, _checksum("doc-a"))
         assert found is not None and found.id == document.id
@@ -77,7 +78,7 @@ class TestDocumentRepositoryBasics:
         paper = await _create_paper(pg_session)
         repo = DocumentRepository(pg_session)
         upper = _checksum("doc-a").upper()
-        document = await repo.create(**_doc_kwargs(paper, sha256_checksum=upper))  # type: ignore[arg-type]
+        document, _ = await repo.create(**_doc_kwargs(paper, sha256_checksum=upper))  # type: ignore[arg-type]
 
         assert document.sha256_checksum == _checksum("doc-a")
         found = await repo.get_by_paper_and_checksum(paper.id, upper)
@@ -86,10 +87,12 @@ class TestDocumentRepositoryBasics:
     async def test_duplicate_create_returns_existing(self, pg_session: AsyncSession) -> None:
         paper = await _create_paper(pg_session)
         repo = DocumentRepository(pg_session)
-        first = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
-        second = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
+        first, first_inserted = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
+        second, second_inserted = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
 
         assert second.id == first.id
+        assert first_inserted is True
+        assert second_inserted is False
         count = await pg_session.scalar(select(func.count()).select_from(Document))
         assert count == 1
 
@@ -97,8 +100,8 @@ class TestDocumentRepositoryBasics:
         paper_one = await _create_paper(pg_session, "W1")
         paper_two = await _create_paper(pg_session, "W2")
         repo = DocumentRepository(pg_session)
-        first = await repo.create(**_doc_kwargs(paper_one))  # type: ignore[arg-type]
-        second = await repo.create(**_doc_kwargs(paper_two))  # type: ignore[arg-type]
+        first, _ = await repo.create(**_doc_kwargs(paper_one))  # type: ignore[arg-type]
+        second, _ = await repo.create(**_doc_kwargs(paper_two))  # type: ignore[arg-type]
 
         assert first.id != second.id
         assert first.sha256_checksum == second.sha256_checksum
@@ -115,7 +118,7 @@ class TestDocumentRepositoryBasics:
     async def test_invalid_status_rejected(self, pg_session: AsyncSession) -> None:
         paper = await _create_paper(pg_session)
         repo = DocumentRepository(pg_session)
-        document = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
+        document, _ = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
 
         with pytest.raises(ValueError, match="unsupported document status"):
             await repo.update_status(document.id, "bogus")  # type: ignore[arg-type]
@@ -165,7 +168,7 @@ class TestDocumentRepositoryStatusUpdates:
     async def test_update_status_persists(self, pg_session: AsyncSession) -> None:
         paper = await _create_paper(pg_session)
         repo = DocumentRepository(pg_session)
-        document = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
+        document, _ = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
 
         updated = await repo.update_status(document.id, DocumentStatus.PROCESSING)
         assert updated is not None and updated.status == DocumentStatus.PROCESSING
@@ -175,7 +178,7 @@ class TestDocumentRepositoryStatusUpdates:
     async def test_update_attempts(self, pg_session: AsyncSession) -> None:
         paper = await _create_paper(pg_session)
         repo = DocumentRepository(pg_session)
-        document = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
+        document, _ = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
 
         updated = await repo.update_status(document.id, DocumentStatus.PENDING, attempts=2)
         assert updated is not None and updated.attempts == 2
@@ -184,7 +187,7 @@ class TestDocumentRepositoryStatusUpdates:
     async def test_update_error_fields(self, pg_session: AsyncSession) -> None:
         paper = await _create_paper(pg_session)
         repo = DocumentRepository(pg_session)
-        document = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
+        document, _ = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
 
         updated = await repo.update_status(
             document.id,
@@ -223,10 +226,12 @@ class TestConcurrencyAndTransactions:
             await asyncio.sleep(0.3)
             task_b = asyncio.create_task(repo_b.create(**kwargs))  # type: ignore[arg-type]
             await session_a.commit()
-            doc_a = await task_a
-            doc_b = await task_b
+            doc_a, inserted_a = await task_a
+            doc_b, inserted_b = await task_b
 
             assert doc_a.id == doc_b.id
+            assert inserted_a is True
+            assert inserted_b is False
             await session_a.close()
             await session_b.close()
         finally:
@@ -247,7 +252,7 @@ class TestConcurrencyAndTransactions:
     ) -> None:
         paper = await _create_paper(pg_session)
         repo = DocumentRepository(pg_session)
-        document = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
+        document, _ = await repo.create(**_doc_kwargs(paper))  # type: ignore[arg-type]
 
         engine = create_async_engine(migrated_test_database, poolclass=NullPool)
         try:

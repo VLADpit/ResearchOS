@@ -17,12 +17,20 @@ from collections.abc import AsyncIterator
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from researchos.documents.service import DocumentService
+from researchos.documents.storage.base import StorageAdapter
 from researchos.papers.service import PaperService
 from researchos.providers.base import PaperProvider
 
 from ..core.database import get_session
 
-__all__ = ["get_paper_service", "get_provider", "get_session"]
+__all__ = [
+    "get_document_service",
+    "get_paper_service",
+    "get_provider",
+    "get_session",
+    "get_storage",
+]
 
 
 def get_provider(request: Request) -> PaperProvider:
@@ -35,6 +43,21 @@ def get_provider(request: Request) -> PaperProvider:
     return provider
 
 
+def get_storage(request: Request) -> StorageAdapter:
+    """Return the application-scoped storage adapter stored during lifespan.
+
+    The adapter is stateless beyond its root directory, so one instance is
+    shared safely across requests; creating it per request would needlessly
+    re-resolve and re-provision the storage root.
+    """
+    storage = getattr(request.app.state, "storage", None)
+    if not isinstance(storage, StorageAdapter):
+        raise RuntimeError(
+            "Storage adapter is not initialized; the application lifespan did not run"
+        )
+    return storage
+
+
 async def get_paper_service(
     request: Request,
     session: AsyncSession = Depends(get_session),  # noqa: B008
@@ -42,3 +65,12 @@ async def get_paper_service(
     """Build a :class:`PaperService` bound to the request session."""
     provider = get_provider(request)
     yield PaperService(session, provider)
+
+
+async def get_document_service(
+    request: Request,
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> AsyncIterator[DocumentService]:
+    """Build a :class:`DocumentService` bound to the request session."""
+    storage = get_storage(request)
+    yield DocumentService(session, storage)

@@ -19,6 +19,13 @@ import math
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
+from researchos.documents.service import (
+    DuplicateDocumentError,
+    FileTooLargeError,
+    InvalidDocumentError,
+    UnsupportedFileTypeError,
+)
+from researchos.documents.storage.base import StorageError
 from researchos.papers.service import ServiceValidationError
 from researchos.providers.openalex import (
     ProviderAuthError,
@@ -35,6 +42,11 @@ _SERVICE_VALIDATION_DETAIL = "Invalid request parameters."
 _PROVIDER_UNAVAILABLE_DETAIL = "Upstream provider is currently unavailable."
 _PROVIDER_RATE_LIMIT_DETAIL = "Upstream provider rate limit exceeded; please retry later."
 _PROVIDER_ERROR_DETAIL = "Upstream provider request failed."
+_DUPLICATE_DOCUMENT_DETAIL = "A document with this file is already attached to the paper."
+_FILE_TOO_LARGE_DETAIL = "Uploaded file exceeds the maximum allowed size."
+_UNSUPPORTED_FILE_TYPE_DETAIL = "Uploaded file is not a supported PDF document."
+_INVALID_DOCUMENT_DETAIL = "Invalid document upload."
+_STORAGE_UNAVAILABLE_DETAIL = "Document storage is currently unavailable."
 
 
 def _log_domain_error(source: str, exc: BaseException) -> None:
@@ -104,6 +116,71 @@ async def handle_provider_gateway_error(
     )
 
 
+async def handle_duplicate_document_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`DuplicateDocumentError` to HTTP 409."""
+    _log_domain_error("Duplicate document error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": _DUPLICATE_DOCUMENT_DETAIL},
+    )
+
+
+async def handle_file_too_large_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`FileTooLargeError` to HTTP 413."""
+    _log_domain_error("File too large error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        content={"detail": _FILE_TOO_LARGE_DETAIL},
+    )
+
+
+async def handle_unsupported_file_type_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`UnsupportedFileTypeError` to HTTP 415."""
+    _log_domain_error("Unsupported file type error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+        content={"detail": _UNSUPPORTED_FILE_TYPE_DETAIL},
+    )
+
+
+async def handle_invalid_document_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`InvalidDocumentError` to HTTP 422."""
+    _log_domain_error("Invalid document error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": _INVALID_DOCUMENT_DETAIL},
+    )
+
+
+async def handle_storage_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map storage infrastructure failures to HTTP 503.
+
+    Storage errors are infrastructure problems, not user input problems,
+    so they must not be masked as validation errors; the original exception
+    is logged server-side instead of being exposed.
+    """
+    _log_domain_error("Storage error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": _STORAGE_UNAVAILABLE_DETAIL},
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register all domain exception handlers on the application."""
     app.add_exception_handler(ServiceValidationError, handle_service_validation_error)
@@ -113,3 +190,8 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ProviderClientError, handle_provider_gateway_error)
     app.add_exception_handler(ProviderAuthError, handle_provider_gateway_error)
     app.add_exception_handler(ProviderError, handle_provider_gateway_error)
+    app.add_exception_handler(DuplicateDocumentError, handle_duplicate_document_error)
+    app.add_exception_handler(FileTooLargeError, handle_file_too_large_error)
+    app.add_exception_handler(UnsupportedFileTypeError, handle_unsupported_file_type_error)
+    app.add_exception_handler(InvalidDocumentError, handle_invalid_document_error)
+    app.add_exception_handler(StorageError, handle_storage_error)
