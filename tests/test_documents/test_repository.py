@@ -6,6 +6,7 @@ filesystem, storage adapter or HTTP operations are involved.
 """
 
 import asyncio
+from datetime import UTC, datetime
 from hashlib import sha256
 
 import pytest
@@ -14,8 +15,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from researchos.documents.models import Document, DocumentStatus
-from researchos.documents.repository import DocumentRepository
+from researchos.documents.models import Document, DocumentStatus, ExtractionResult
+from researchos.documents.repository import DocumentRepository, ExtractionResultRepository
 from researchos.papers.models import Paper
 
 
@@ -268,3 +269,103 @@ class TestConcurrencyAndTransactions:
                 assert visible is not None
         finally:
             await engine.dispose()
+
+
+class TestExtractionResultRepositoryReads:
+    """PostgreSQL tests for the read-only ExtractionResultRepository methods."""
+
+    @staticmethod
+    def _result(document_id: int, *, run_at: datetime, page_count: int = 2) -> ExtractionResult:
+        return ExtractionResult(
+            document_id=document_id,
+            parser_name="pypdf",
+            parser_version="5.0.0",
+            page_count=page_count,
+            extracted_metadata={"title": "T"},
+            pages=[
+                {"page_number": 1, "text": "first"},
+                {"page_number": 2, "text": ""},
+            ],
+            warnings=[{"code": "page_empty", "message": "empty", "page_number": 2}],
+            run_at=run_at,
+        )
+
+    async def _create_document(self, session: AsyncSession, seed: str) -> Document:
+        paper = await _create_paper(session, external_id=f"W-{seed}")
+        repo = DocumentRepository(session)
+        document, _ = await repo.create(**_doc_kwargs(paper, seed=seed))  # type: ignore[arg-type]
+        return document
+
+    async def test_latest_returns_newest_by_run_at(self, pg_session: AsyncSession) -> None:
+        document = await self._create_document(pg_session, "ext-a")
+        repo = ExtractionResultRepository(pg_session)
+        old = self._result(document.id, run_at=datetime(2026, 1, 1, tzinfo=UTC))
+        new = self._result(document.id, run_at=datetime(2026, 6, 1, tzinfo=UTC))
+        await repo.add(old)
+        await repo.add(new)
+
+        latest = await repo.get_latest_by_document_id(document.id)
+        assert latest is not None and latest.id == new.id
+
+    async def test_latest_tie_breaks_by_id(self, pg_session: AsyncSession) -> None:
+        document = await self._create_document(pg_session, "ext-b")
+        repo = ExtractionResultRepository(pg_session)
+        first = self._result(document.id, run_at=datetime(2026, 1, 1, tzinfo=UTC))
+        second = self._result(document.id, run_at=datetime(2026, 1, 1, tzinfo=UTC))
+        await repo.add(first)
+        await repo.add(second)
+
+        latest = await repo.get_latest_by_document_id(document.id)
+        assert latest is not None and latest.id == second.id
+
+    async def test_latest_missing_returns_none(self, pg_session: AsyncSession) -> None:
+        document = await self._create_document(pg_session, "ext-c")
+        repo = ExtractionResultRepository(pg_session)
+        assert await repo.get_latest_by_document_id(document.id) is None
+
+    async def test_list_returns_all_newest_first(self, pg_session: AsyncSession) -> None:
+        document = await self._create_document(pg_session, "ext-d")
+        other = await self._create_document(pg_session, "ext-e")
+        repo = ExtractionResultRepository(pg_session)
+        runs = [
+            self._result(document.id, run_at=datetime(2026, month, 1, tzinfo=UTC))
+            for month in (1, 3, 2)
+        ]
+        await repo.add(self._result(other.id, run_at=datetime(2026, 5, 1, tzinfo=UTC)))
+        for item in runs:
+            await repo.add(item)
+
+        listed = await repo.list_by_document_id(document.id)
+        assert [item.run_at for item in listed] == [
+            datetime(2026, 3, 1, tzinfo=UTC),
+            datetime(2026, 2, 1, tzinfo=UTC),
+            datetime(2026, 1, 1, tzinfo=UTC),
+        ]
+        assert all(item.document_id == document.id for item in listed)
+
+    async def test_get_by_id_and_document_id_scopes_to_document(
+        self, pg_session: AsyncSession
+    ) -> None:
+        document = await self._create_document(pg_session, "ext-f")
+        other = await self._create_document(pg_session, "ext-g")
+        repo = ExtractionResultRepository(pg_session)
+        own = self._result(document.id, run_at=datetime(2026, 1, 1, tzinfo=UTC))
+        foreign = self._result(other.id, run_at=datetime(2026, 1, 1, tzinfo=UTC))
+        await repo.add(own)
+        await repo.add(foreign)
+
+        found = await repo.get_by_id_and_document_id(document.id, own.id)
+        assert found is not None and found.id == own.id
+        # The foreign artifact is unreachable through the wrong document id.
+        assert await repo.get_by_id_and_document_id(document.id, foreign.id) is None
+        assert await repo.get_by_id_and_document_id(document.id, 999999) is None
+
+    async def test_reads_do_not_commit(self, pg_session: AsyncSession) -> None:
+        document = await self._create_document(pg_session, "ext-h")
+        document_id = document.id
+        repo = ExtractionResultRepository(pg_session)
+        await repo.add(self._result(document_id, run_at=datetime(2026, 1, 1, tzinfo=UTC)))
+        # Still inside the caller's transaction; reads must not commit it.
+        assert await repo.get_latest_by_document_id(document_id) is not None
+        await pg_session.rollback()
+        assert await repo.list_by_document_id(document_id) == []

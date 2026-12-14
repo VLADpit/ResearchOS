@@ -10,7 +10,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 
 from researchos.api.deps import get_document_service, get_paper_service
-from researchos.documents.schemas import DocumentListResponse, DocumentResponse
+from researchos.documents.schemas import (
+    DocumentListResponse,
+    DocumentResponse,
+    ExtractionHistoryItemResponse,
+    ExtractionHistoryResponse,
+    ExtractionResultResponse,
+    LatestExtractionResponse,
+)
 from researchos.documents.service import DocumentService
 from researchos.papers.service import PaperService
 
@@ -27,6 +34,16 @@ async def _ensure_paper(paper_service: PaperService, paper_id: int) -> None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Paper not found.",
+        )
+
+
+async def _ensure_document(document_service: DocumentService, document_id: int) -> None:
+    """Return 404 unless the referenced document exists locally."""
+    document = await document_service.get_document(document_id)
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found.",
         )
 
 
@@ -89,3 +106,71 @@ async def get_document(
             detail="Document not found.",
         )
     return DocumentResponse.model_validate(document)
+
+
+@documents_router.get("/{document_id}/extraction", response_model=LatestExtractionResponse)
+async def get_latest_extraction(
+    document_id: int,
+    document_service: DocumentService = Depends(get_document_service),  # noqa: B008
+) -> LatestExtractionResponse:
+    """Return the latest successful extraction result for a document.
+
+    404 when the document does not exist. When the document exists but no
+    successful extraction has ever been stored (still ``pending`` or
+    ``processing``, or every attempt so far failed), the response is
+    ``{"available": false, "extraction": null}`` with HTTP 200. A ``failed``
+    *latest* status never hides earlier successful results: the newest
+    successful run is returned regardless of the current document status.
+    """
+    await _ensure_document(document_service, document_id)
+    result = await document_service.get_latest_extraction(document_id)
+    if result is None:
+        return LatestExtractionResponse(available=False, extraction=None)
+    return LatestExtractionResponse(
+        available=True,
+        extraction=ExtractionResultResponse.model_validate(result),
+    )
+
+
+@documents_router.get("/{document_id}/extractions", response_model=ExtractionHistoryResponse)
+async def list_extractions(
+    document_id: int,
+    document_service: DocumentService = Depends(get_document_service),  # noqa: B008
+) -> ExtractionHistoryResponse:
+    """List all successful extraction runs of a document, newest first.
+
+    404 when the document does not exist. The compact history schema omits
+    page-level content; each item's ``id`` identifies a specific run for
+    full retrieval. Runs produced before later failed attempts remain listed.
+    """
+    await _ensure_document(document_service, document_id)
+    results = await document_service.list_extractions(document_id)
+    return ExtractionHistoryResponse(
+        items=[ExtractionHistoryItemResponse.model_validate(item) for item in results],
+        total=len(results),
+    )
+
+
+@documents_router.get(
+    "/{document_id}/extractions/{extraction_id}",
+    response_model=ExtractionResultResponse,
+)
+async def get_extraction(
+    document_id: int,
+    extraction_id: int,
+    document_service: DocumentService = Depends(get_document_service),  # noqa: B008
+) -> ExtractionResultResponse:
+    """Return one specific historical extraction result.
+
+    404 when the document does not exist, when the extraction does not
+    exist, or when it belongs to a different document (the lookup is scoped
+    to ``(document_id, extraction_id)``).
+    """
+    await _ensure_document(document_service, document_id)
+    result = await document_service.get_extraction(document_id, extraction_id)
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Extraction result not found.",
+        )
+    return ExtractionResultResponse.model_validate(result)

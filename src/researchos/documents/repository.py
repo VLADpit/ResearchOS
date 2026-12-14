@@ -547,3 +547,50 @@ class ExtractionResultRepository:
             .order_by(ExtractionResult.id)
         )
         return list(result.scalars())
+
+    async def get_latest_by_document_id(self, document_id: int) -> ExtractionResult | None:
+        """Return the newest successful extraction artifact or ``None``.
+
+        Ordering is ``run_at DESC, id DESC``: the ``id`` tie-breaker makes
+        rows sharing a run timestamp (same-transaction inserts) deterministically
+        ordered. Does not commit.
+        """
+        result = await self._session.execute(
+            select(ExtractionResult)
+            .where(ExtractionResult.document_id == document_id)
+            .order_by(ExtractionResult.run_at.desc(), ExtractionResult.id.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
+    async def list_by_document_id(self, document_id: int) -> list[ExtractionResult]:
+        """Return all extraction artifacts of one document, newest first.
+
+        Ordering is ``run_at DESC, id DESC`` (deterministic, with the ``id``
+        tie-breaker). Read-only; does not commit.
+        """
+        result = await self._session.execute(
+            select(ExtractionResult)
+            .where(ExtractionResult.document_id == document_id)
+            .order_by(ExtractionResult.run_at.desc(), ExtractionResult.id.desc())
+        )
+        return list(result.scalars())
+
+    async def get_by_id_and_document_id(
+        self,
+        document_id: int,
+        extraction_id: int,
+    ) -> ExtractionResult | None:
+        """Return the artifact with ``id == extraction_id`` for this document.
+
+        The ``document_id`` predicate is part of the lookup, so an artifact of
+        another document is never returned under the wrong document id. Does
+        not commit.
+        """
+        result = await self._session.execute(
+            select(ExtractionResult).where(
+                ExtractionResult.id == extraction_id,
+                ExtractionResult.document_id == document_id,
+            )
+        )
+        return result.scalar_one_or_none()

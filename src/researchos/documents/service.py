@@ -25,8 +25,8 @@ from typing import BinaryIO, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from researchos.documents.models import Document, DocumentStatus
-from researchos.documents.repository import DocumentRepository
+from researchos.documents.models import Document, DocumentStatus, ExtractionResult
+from researchos.documents.repository import DocumentRepository, ExtractionResultRepository
 from researchos.documents.storage.base import StorageAdapter, build_storage_key
 
 _MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
@@ -74,6 +74,7 @@ class DocumentService:
         self._session = session
         self._storage = storage
         self._repository = DocumentRepository(session)
+        self._extractions = ExtractionResultRepository(session)
 
     async def upload(
         self,
@@ -204,3 +205,29 @@ class DocumentService:
     async def get_document(self, document_id: int) -> Document | None:
         """Return one document by primary key, or ``None``. Pure lookup."""
         return await self._repository.get_by_id(document_id)
+
+    async def get_latest_extraction(self, document_id: int) -> ExtractionResult | None:
+        """Return the newest successful extraction artifact, or ``None``.
+
+        Read-only delegation to :meth:`ExtractionResultRepository.get_latest_by_document_id`.
+        A ``None`` result means no successful extraction exists **yet**; it does
+        not depend on the document's current ``status`` (a ``failed`` latest
+        attempt never hides earlier successful results).
+        """
+        return await self._extractions.get_latest_by_document_id(document_id)
+
+    async def list_extractions(self, document_id: int) -> list[ExtractionResult]:
+        """Return all successful extraction runs of one document, newest first.
+
+        Read-only delegation to :meth:`ExtractionResultRepository.list_by_document_id`.
+        Includes runs produced before later failed attempts.
+        """
+        return await self._extractions.list_by_document_id(document_id)
+
+    async def get_extraction(self, document_id: int, extraction_id: int) -> ExtractionResult | None:
+        """Return one extraction artifact scoped to its document, or ``None``.
+
+        The document-id predicate guarantees an artifact of another document is
+        never returned through the wrong document id.
+        """
+        return await self._extractions.get_by_id_and_document_id(document_id, extraction_id)

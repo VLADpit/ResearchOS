@@ -215,6 +215,9 @@ Implemented endpoints (versioned under `/api/v1`):
 | `POST` | `/api/v1/papers/{paper_id}/documents` | Upload a PDF for an existing paper |
 | `GET` | `/api/v1/papers/{paper_id}/documents` | List documents attached to a paper |
 | `GET` | `/api/v1/documents/{document_id}` | Retrieve one document by ID |
+| | `GET` | `/api/v1/documents/{document_id}/extraction` | Latest successful extraction result |
+| | `GET` | `/api/v1/documents/{document_id}/extractions` | Extraction run history (newest first) |
+| | `GET` | `/api/v1/documents/{document_id}/extractions/{extraction_id}` | One specific extraction result |
 
 #### `POST /api/v1/papers/{paper_id}/documents`
 
@@ -246,6 +249,95 @@ Status codes:
 | 503 | Document storage infrastructure unavailable |
 
 Responses never expose physical storage paths or internal storage keys.
+
+#### Document processing status
+
+`GET /api/v1/documents/{document_id}` returns the document with its client-facing
+processing state (`status`, `attempts`, `error_code`, timestamps). Internal
+ownership data (`processing_token`, `lease_expires_at`), storage keys and raw
+error text are never exposed.
+
+`status` semantics:
+
+| Status | Meaning |
+|---|---|
+| `uploaded` | Accepted and stored, not yet queued for processing |
+| `pending` | Waiting for a worker to claim it for processing |
+| `processing` | Currently owned by a worker attempt |
+| `completed` | The latest processing attempt completed successfully |
+| `failed` | The latest attempt failed or exhausted its retries |
+
+**Important:** `status` describes only the *latest* attempt. Extraction results
+are append-only, so a document whose latest status is `failed` may still have
+historical successful extraction results — those remain retrievable through the
+extraction endpoints below.
+
+#### `GET /api/v1/documents/{document_id}/extraction`
+
+Returns the latest **successful** extraction result of a document:
+
+```powershell
+curl.exe http://localhost:8000/api/v1/documents/1/extraction
+```
+
+- 404 when the document does not exist.
+- When no successful extraction exists yet (still `pending`/`processing`, or
+  every attempt so far failed), the response is HTTP 200 with
+  `{"available": false, "extraction": null}`.
+- Otherwise the newest successful run is returned, regardless of the document's
+  current status (a later `failed` attempt never hides it).
+
+Full-result payload (maps 1:1 onto the persisted extraction record):
+
+```json
+{
+  "available": true,
+  "extraction": {
+    "id": 7,
+    "document_id": 1,
+    "parser_name": "pypdf",
+    "parser_version": "5.1.0",
+    "run_at": "2026-01-01T12:00:00Z",
+    "page_count": 2,
+    "extracted_metadata": {"title": "Paper", "author": null},
+    "pages": [
+      {"page_number": 1, "text": "extracted text"},
+      {"page_number": 2, "text": ""}
+    ],
+    "warnings": [
+      {"code": "page_empty", "message": "page has no content", "page_number": 2}
+    ]
+  }
+}
+```
+
+Empty pages are preserved (empty `text`, never dropped), warnings are never
+discarded, and page order matches the original PDF (1-based page numbers).
+
+#### `GET /api/v1/documents/{document_id}/extractions`
+
+Lists all successful extraction runs of a document, newest first
+(`run_at DESC, id DESC`):
+
+```powershell
+curl.exe http://localhost:8000/api/v1/documents/1/extractions
+```
+
+- 404 when the document does not exist.
+- The history schema is compact — run metadata only, no page-level content:
+  `{"items": [{"id": 8, "document_id": 1, "parser_name": "pypdf",
+  "parser_version": "5.1.0", "run_at": "...", "page_count": 2}], "total": 2}`.
+- No pagination: extraction runs are append-only and a document typically has
+  only a handful of them (one per successful run or reprocessing).
+
+#### `GET /api/v1/documents/{document_id}/extractions/{extraction_id}`
+
+Retrieves one specific historical result with the full payload described above.
+404 when the document or extraction does not exist, or when the extraction
+belongs to a different document (the lookup is scoped to the document id).
+
+Extraction responses never expose internal storage paths, processing tokens or
+lease data.
 
 ### Paper Discovery API
 
