@@ -84,6 +84,13 @@ class Document(Base):
     # ``completed`` documents) and must present that exact token when it
     # persists its outcome. Terminal transitions clear the token.
     processing_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Expiry timestamp of the current owner's processing lease. The worker
+    # sets it when claiming and renews it while processing; an expired lease
+    # marks the attempt as abandoned so recovery can invalidate the token and
+    # requeue (or fail) the document. ``NULL`` means no lease is attached.
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

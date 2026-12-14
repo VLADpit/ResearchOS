@@ -80,19 +80,70 @@ Implemented:
   infrastructure-free parser layer.
 - `DocumentProcessingService` (`src/researchos/documents/processing/`):
   coordinates one processing run (storage read → extraction →
-  `ExtractionResult` persistence → status update).
+  `ExtractionResult` persistence → status update) and supports externally
+  claimed ownership (`processing_token`) for worker-driven attempts.
+- Persistent PostgreSQL-backed processing worker
+  (`src/researchos/documents/processing/worker.py`): polls `pending`
+  documents, claims them atomically, processes them with bounded concurrency,
+  renews processing leases, recovers abandoned attempts after crashes and
+  retries retryable failures up to three automatic attempts. Disabled by
+  default (`WORKER_ENABLED=false`).
 
-Planned (not yet implemented): the persistent processing worker that claims
-`pending` documents and invokes the service, retry orchestration and
-document retrieval of extracted content.
+Planned (not yet implemented): document retrieval of extracted content.
+
+### Document Processing Worker
+
+The worker is the automatic trigger for `DocumentProcessingService`.
+PostgreSQL is the source of truth: there is no in-memory queue and no
+external broker (no Redis/Celery/Kafka). One worker loop runs per
+application instance and is started by the application lifespan only when
+`WORKER_ENABLED=true` (default: disabled, so tests and development instances
+never start background work accidentally; enable it in production deployments
+via the `WORKER_*` environment variables, see `.env.example`).
+
+Worker lifecycle and guarantees:
+
+- **Atomic claim** — each pass selects up to `WORKER_MAX_CONCURRENCY -
+  active` `pending` ids and claims each with a single conditional UPDATE
+  (`WHERE status='pending' AND processing_token IS NULL`), writing a unique
+  `processing_token`, `attempts = attempts + 1` and a lease deadline. Two
+  concurrent workers can never claim the same document.
+- **Ownership contract** — the worker passes its token to
+  `process_document(document_id, processing_token=token)`; the service only
+  verifies ownership (status `processing` + matching token) and never
+  acquires a second token, so worker and service cannot compete for the same
+  attempt. Success and failure persistence are token-guarded: a stale worker
+  cannot persist an `ExtractionResult` or a failed outcome.
+- **Lease and crash recovery** — every attempt renews `lease_expires_at`
+  (every third of `WORKER_LEASE_DURATION_SECONDS`) guarded by id + status +
+  token; a failed renewal means the attempt abandons ownership. Each worker
+  pass atomically recovers expired-lease attempts: the stale token is
+  invalidated and the document returns to `pending` (below the retry budget)
+  or moves to `failed` (budget exhausted).
+- **Retry policy** — `attempts` increments exactly once per successful claim.
+  Retryable failure codes (`storage_error`, `pdf_read_failed`,
+  `pdf_extraction_failed`, `extraction_unexpected`) requeue the document to
+  `pending` while `attempts < WORKER_MAX_ATTEMPTS` (default 3); the delay
+  between automatic retries is bounded by the poll interval. Non-retryable
+  codes (`storage_object_missing`, `storage_checksum_mismatch`,
+  `pdf_invalid`, `pdf_encrypted`) and exhausted budgets stay `failed`.
+  Previous successful `ExtractionResult` rows survive every failure.
+- **Transaction boundaries** — claims, renewals, recovery, reschedules and
+  releases are short single-statement transactions with their own sessions;
+  no transaction is held while files are read or the PDF parser runs
+  (extraction executes via `asyncio.to_thread` inside the service).
+- **Graceful shutdown** — `stop()` stops polling, lets active attempts finish
+  within `WORKER_DRAIN_TIMEOUT_SECONDS`, then cancels the remainder and
+  releases their claims, so cancellation never leaves a valid lease behind.
 
 ### Document Processing Service
 
 `DocumentProcessingService` (injected `AsyncSession`, `StorageAdapter`,
 `PdfExtractor`) processes one document at a time and persists its
-extraction result. It is **not** invoked automatically after upload:
-documents remain in `pending` status until the future worker atomically
-claims them (moving them to `processing`) and calls this service.
+extraction result. It is invoked either explicitly (self-claiming mode) or by
+the persistent processing worker, which claims `pending` documents
+atomically (moving them to `processing` with an ownership token) and calls
+the service with that token.
 
 Processing lifecycle (three explicit phases, no transaction held during I/O):
 
@@ -338,7 +389,8 @@ ResearchOS/
 │       │   ├── processing/
 │       │   │   ├── __init__.py
 │       │   │   ├── exceptions.py
-│       │   │   └── service.py
+│       │   │   ├── service.py
+│       │   │   └── worker.py
 │       │   └── storage/
 │       │       ├── __init__.py
 │       │       ├── base.py

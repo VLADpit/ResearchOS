@@ -12,8 +12,9 @@ never commits or rolls back: transaction boundaries belong to the caller
 """
 
 from collections.abc import Sequence
+from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -291,6 +292,7 @@ class DocumentRepository:
             .values(
                 status=DocumentStatus.COMPLETED.value,
                 processing_token=None,
+                lease_expires_at=None,
                 error_code=None,
                 error_message=None,
             )
@@ -319,9 +321,191 @@ class DocumentRepository:
             .values(
                 status=DocumentStatus.FAILED.value,
                 processing_token=None,
+                lease_expires_at=None,
                 error_code=error_code,
                 error_message=error_message,
             )
+            .returning(Document)
+        )
+        return result.scalar_one_or_none()
+
+    async def claim_pending(
+        self,
+        document_id: int,
+        token: str,
+        lease_expires_at: datetime,
+    ) -> Document | None:
+        """Atomically claim a ``pending`` document for a worker attempt.
+
+        ``UPDATE ... SET status='processing', processing_token=:token,
+        attempts=attempts+1, lease_expires_at=:lease WHERE id=:id AND
+        status='pending' AND processing_token IS NULL RETURNING ...``: the
+        claim succeeds for exactly one concurrent caller (the loser's UPDATE
+        re-evaluates the predicate under READ COMMITTED and matches zero
+        rows), and ``attempts`` is incremented exactly once per successful
+        claim. Does not commit.
+        """
+        result = await self._session.execute(
+            update(Document)
+            .where(
+                Document.id == document_id,
+                Document.status == DocumentStatus.PENDING.value,
+                Document.processing_token.is_(None),
+            )
+            .values(
+                status=DocumentStatus.PROCESSING.value,
+                processing_token=token,
+                lease_expires_at=lease_expires_at,
+                attempts=Document.attempts + 1,
+            )
+            .returning(Document)
+        )
+        return result.scalar_one_or_none()
+
+    async def renew_lease(
+        self,
+        document_id: int,
+        token: str,
+        lease_expires_at: datetime,
+    ) -> Document | None:
+        """Extend the lease of the still-owning attempt.
+
+        Guarded by ``id`` + ``status='processing'`` + ``processing_token``:
+        a worker that lost ownership (token replaced or recovered) renews
+        zero rows and receives ``None``, its signal to stop treating itself
+        as owner. Does not commit.
+        """
+        result = await self._session.execute(
+            update(Document)
+            .where(
+                Document.id == document_id,
+                Document.status == DocumentStatus.PROCESSING.value,
+                Document.processing_token == token,
+            )
+            .values(lease_expires_at=lease_expires_at)
+            .returning(Document)
+        )
+        return result.scalar_one_or_none()
+
+    async def recover_expired_leases(
+        self,
+        now: datetime,
+        *,
+        max_attempts: int,
+        terminal_error_code: str,
+        terminal_error_message: str,
+    ) -> list[Document]:
+        """Atomically recover processing attempts whose lease has expired.
+
+        One conditional UPDATE invalidates the stale token and clears the
+        lease for every ``processing`` row with ``lease_expires_at < now``:
+        rows below the retry budget return to ``pending`` (previous error
+        fields are kept as the record of the last failure), rows at or above
+        it move to ``failed`` carrying *terminal_error_code*. Because the
+        token is cleared, the abandoned worker can no longer persist a
+        result (its token-guarded writes match zero rows). Does not commit.
+        """
+        below_budget = Document.attempts < max_attempts
+        result = await self._session.execute(
+            update(Document)
+            .where(
+                Document.status == DocumentStatus.PROCESSING.value,
+                Document.processing_token.is_not(None),
+                Document.lease_expires_at.is_not(None),
+                Document.lease_expires_at < now,
+            )
+            .values(
+                status=case(
+                    (below_budget, DocumentStatus.PENDING.value),
+                    else_=DocumentStatus.FAILED.value,
+                ),
+                processing_token=None,
+                lease_expires_at=None,
+                error_code=case(
+                    (below_budget, Document.error_code),
+                    else_=terminal_error_code,
+                ),
+                error_message=case(
+                    (below_budget, Document.error_message),
+                    else_=terminal_error_message,
+                ),
+            )
+            .returning(Document)
+        )
+        return list(result.scalars())
+
+    async def release_claim(
+        self,
+        document_id: int,
+        token: str,
+        *,
+        max_attempts: int,
+        terminal_error_code: str,
+        terminal_error_message: str,
+    ) -> Document | None:
+        """Best-effort release of an owned claim after worker cancellation.
+
+        Token-guarded like :meth:`complete_processing`: only the owning
+        attempt releases. A below-budget attempt returns to ``pending`` so
+        the next worker pass re-claims it immediately; an attempt that
+        already exhausted the budget moves to ``failed``. Returns ``None``
+        when the token no longer matches. Does not commit.
+        """
+        below_budget = Document.attempts < max_attempts
+        result = await self._session.execute(
+            update(Document)
+            .where(
+                Document.id == document_id,
+                Document.status == DocumentStatus.PROCESSING.value,
+                Document.processing_token == token,
+            )
+            .values(
+                status=case(
+                    (below_budget, DocumentStatus.PENDING.value),
+                    else_=DocumentStatus.FAILED.value,
+                ),
+                processing_token=None,
+                lease_expires_at=None,
+                error_code=case(
+                    (below_budget, Document.error_code),
+                    else_=terminal_error_code,
+                ),
+                error_message=case(
+                    (below_budget, Document.error_message),
+                    else_=terminal_error_message,
+                ),
+            )
+            .returning(Document)
+        )
+        return result.scalar_one_or_none()
+
+    async def reschedule_failed_document(
+        self,
+        document_id: int,
+        *,
+        error_code: str,
+        max_attempts: int,
+    ) -> Document | None:
+        """Requeue a freshly failed document for one more automatic attempt.
+
+        Guarded by ``status='failed'`` + ``error_code`` + ``attempts <
+        max_attempts`` + ``processing_token IS NULL``: only a failure that
+        the token-owning attempt just recorded with a retryable code (every
+        terminal transition clears the token) can be requeued, and a document
+        that already exhausted the budget stays ``failed``. Error fields are
+        preserved so the last failure stays visible while pending. Does not
+        commit.
+        """
+        result = await self._session.execute(
+            update(Document)
+            .where(
+                Document.id == document_id,
+                Document.status == DocumentStatus.FAILED.value,
+                Document.error_code == error_code,
+                Document.attempts < max_attempts,
+                Document.processing_token.is_(None),
+            )
+            .values(status=DocumentStatus.PENDING.value)
             .returning(Document)
         )
         return result.scalar_one_or_none()

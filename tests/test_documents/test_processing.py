@@ -440,6 +440,91 @@ class TestProcessingNonBlocking:
         assert ticks - ticks_at_start >= 10
 
 
+class TestExternalOwnership:
+    """Externally claimed attempts (worker mode): verify, never re-claim."""
+
+    @staticmethod
+    def _claimed_document(token: str = "a" * 64) -> Document:
+        document = _make_document(DocumentStatus.PROCESSING)
+        document.processing_token = token
+        return document
+
+    @staticmethod
+    def _external_session(
+        document: Document | None, *, final_result: Document | None = ...
+    ) -> MagicMock:
+        """Session double for the external-token path.
+
+        Phase A is a plain read (``session.get``); the only ``execute`` is
+        the terminal token-guarded transition, proving no second claim runs.
+        """
+        effective_final = document if final_result is ... else final_result
+
+        class _Transaction:
+            async def __aenter__(self) -> None:
+                return None
+
+            async def __aexit__(self, *exc_info: object) -> bool:
+                return False
+
+        final_exec_result = MagicMock()
+        final_exec_result.scalar_one_or_none.return_value = effective_final
+
+        session = MagicMock()
+        session.get = AsyncMock(return_value=document)
+        session.execute = AsyncMock(side_effect=[final_exec_result])
+        session.begin.return_value = _Transaction()
+        session.add = MagicMock()
+        session.flush = AsyncMock()
+        return session
+
+    async def test_external_token_success_runs_without_second_claim(self) -> None:
+        session = self._external_session(self._claimed_document("tok"))
+        service = DocumentProcessingService(
+            session, FakeStorage(content=PDF_CONTENT), StubExtractor(dto=_sample_dto())
+        )
+        result = await service.process_document(1, processing_token="tok")
+        assert result.parser_name == "stub-parser"
+        # Exactly one UPDATE (the terminal transition): no claim was issued.
+        assert session.execute.await_count == 1
+
+    async def test_external_token_mismatch_rejected_before_extraction(self) -> None:
+        session = self._external_session(self._claimed_document("persisted"))
+        extractor = StubExtractor(dto=_sample_dto())
+        service = DocumentProcessingService(session, FakeStorage(content=PDF_CONTENT), extractor)
+        with pytest.raises(DocumentStateConflictError, match="does not match"):
+            await service.process_document(1, processing_token="stale")
+        assert extractor.calls == 0
+        session.add.assert_not_called()
+
+    async def test_external_token_wrong_status_rejected(self) -> None:
+        document = _make_document(DocumentStatus.COMPLETED)
+        document.processing_token = "tok"
+        session = self._external_session(document)
+        service = DocumentProcessingService(
+            session, FakeStorage(content=PDF_CONTENT), StubExtractor(dto=_sample_dto())
+        )
+        with pytest.raises(DocumentStateConflictError, match="not owned"):
+            await service.process_document(1, processing_token="tok")
+
+    async def test_missing_document_with_external_token_raises_not_found(self) -> None:
+        session = self._external_session(None)
+        service = DocumentProcessingService(session, FakeStorage(), StubExtractor())
+        with pytest.raises(DocumentNotFoundError, match="does not exist"):
+            await service.process_document(42, processing_token="tok")
+
+    async def test_stale_failure_is_reported_as_ownership_conflict(self) -> None:
+        # Ownership was recovered/replaced during extraction: the token-guarded
+        # failure write matches zero rows, so a conflict is raised instead of
+        # a persisted failure the stale worker no longer owns.
+        session = self._external_session(self._claimed_document("tok"), final_result=None)
+        service = DocumentProcessingService(
+            session, FakeStorage(content=PDF_CONTENT), StubExtractor(exc=InvalidPdfError("bad"))
+        )
+        with pytest.raises(DocumentStateConflictError, match="ownership was lost"):
+            await service.process_document(1, processing_token="tok")
+
+
 async def _create_paper(session: AsyncSession, external_id: str = "W1") -> Paper:
     """Insert and commit a minimal paper row to serve as an FK target."""
     paper = Paper(source="openalex", external_id=external_id, title=f"Paper {external_id}")

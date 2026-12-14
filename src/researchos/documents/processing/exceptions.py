@@ -29,6 +29,9 @@ class ProcessingErrorCode(StrEnum):
     PDF_EXTRACTION_FAILED = "pdf_extraction_failed"
     #: An unexpected non-engine error during storage read or extraction.
     EXTRACTION_UNEXPECTED = "extraction_unexpected"
+    #: A processing attempt was abandoned: its lease expired after the retry
+    #: budget was exhausted, or the worker was interrupted during shutdown.
+    PROCESSING_INTERRUPTED = "processing_interrupted"
 
 
 class DocumentProcessingError(Exception):

@@ -7,8 +7,10 @@ from fastapi import APIRouter, FastAPI
 from .api.deps import get_session  # noqa: F401  (ensures deps module is imported)
 from .api.errors import register_exception_handlers
 from .core.config import get_settings
-from .core.database import dispose_db, init_db
+from .core.database import async_session_maker, dispose_db, init_db
 from .core.logging import setup_logging
+from .documents.extraction import PypdfExtractor
+from .documents.processing.worker import DocumentProcessingWorker
 from .documents.router import documents_router, papers_documents_router
 from .documents.storage import LocalStorageAdapter
 from .health.router import router as health_router
@@ -20,19 +22,42 @@ from .providers.openalex import OpenAlexProvider
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # One application-scoped provider (and its HTTP client) for all requests;
     # cleanup runs even if startup or shutdown raises.
+    settings = get_settings()
     provider = OpenAlexProvider()
     app.state.provider = provider
     # Application-scoped storage adapter; constructing it provisions the
     # configured storage root directory (never created at import time).
-    app.state.storage = LocalStorageAdapter(get_settings().storage_root)
+    app.state.storage = LocalStorageAdapter(settings.storage_root)
+    # Optional persistent processing worker: exactly one loop per application
+    # instance, started only when explicitly enabled and always stopped
+    # before the engine is disposed.
+    worker: DocumentProcessingWorker | None = None
+    if settings.worker_enabled:
+        worker = DocumentProcessingWorker(
+            session_factory=async_session_maker,
+            storage=app.state.storage,
+            extractor=PypdfExtractor(),
+            poll_interval_seconds=settings.worker_poll_interval_seconds,
+            max_concurrency=settings.worker_max_concurrency,
+            lease_duration_seconds=settings.worker_lease_duration_seconds,
+            max_attempts=settings.worker_max_attempts,
+            drain_timeout_seconds=settings.worker_drain_timeout_seconds,
+        )
+        await worker.start()
+        app.state.processing_worker = worker
     try:
         await init_db()
         yield
     finally:
         try:
-            await provider.aclose()
+            if worker is not None:
+                # Stop polling and drain active attempts before resources go.
+                await worker.stop()
         finally:
-            await dispose_db()
+            try:
+                await provider.aclose()
+            finally:
+                await dispose_db()
 
 
 def create_app() -> FastAPI:

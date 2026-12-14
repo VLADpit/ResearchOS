@@ -156,8 +156,21 @@ class DocumentProcessingService:
         self._documents = DocumentRepository(session)
         self._results = ExtractionResultRepository(session)
 
-    async def process_document(self, document_id: int) -> ExtractionResult:
+    async def process_document(
+        self, document_id: int, *, processing_token: str | None = None
+    ) -> ExtractionResult:
         """Run one extraction pass and persist its result atomically.
+
+        Args:
+            document_id: Target document primary key.
+            processing_token: Optional ownership token acquired externally
+                (by the persistent worker's atomic ``pending`` claim). When
+                supplied, Phase A only *verifies* ownership (the document is
+                ``processing`` and carries this exact token) and never
+                acquires a second token, so worker and service cannot
+                compete for the same attempt. When omitted, the service
+                claims ownership itself for explicit processing/
+                reprocessing (existing concurrency guarantees unchanged).
 
         Returns:
             The persisted :class:`ExtractionResult` row (committed together
@@ -166,14 +179,19 @@ class DocumentProcessingService:
         Raises:
             DocumentNotFoundError: no document with *document_id* exists.
             InvalidDocumentStatusError: the document's current status is not
-                ``processing`` or ``completed``.
+                ``processing`` or ``completed`` (self-claiming mode only).
             ExtractionFailedError: storage or extraction failed; the failed
                 status and safe error fields were recorded on the Document.
             DocumentStateConflictError: ownership could not be claimed (another
-                attempt owns the document) or was lost during the run; nothing
-                was persisted.
+                attempt owns the document), the externally supplied token does
+                not match the persisted ownership, or was lost during the run;
+                nothing was persisted.
         """
-        token, checksum = await self._load_and_claim(document_id)
+        if processing_token is None:
+            token, checksum = await self._load_and_claim(document_id)
+        else:
+            token = processing_token
+            checksum = await self._verify_external_ownership(document_id, token)
 
         try:
             dto = await asyncio.to_thread(self._read_and_extract, checksum)
@@ -233,6 +251,32 @@ class DocumentProcessingService:
                 )
             return token, document.sha256_checksum
 
+    async def _verify_external_ownership(self, document_id: int, token: str) -> str:
+        """Phase A variant for externally claimed attempts (the worker).
+
+        Verifies — in one short read transaction — that the document is in
+        ``processing`` and carries exactly *token*. No claim UPDATE is
+        issued: the worker already acquired ownership atomically, and a
+        second claim here would let worker and service compete for the same
+        attempt. A stale or mismatched token is rejected before any storage
+        access; the caller's token is never cleared or replaced here.
+
+        Returns the document's ``sha256_checksum``.
+        """
+        async with self._session.begin():
+            document = await self._documents.get_by_id(document_id)
+            if document is None:
+                raise DocumentNotFoundError(f"document {document_id} does not exist")
+            if document.status != DocumentStatus.PROCESSING.value:
+                raise DocumentStateConflictError(
+                    f"document {document_id} is not owned for processing (status {document.status!r})"
+                )
+            if document.processing_token != token:
+                raise DocumentStateConflictError(
+                    f"document {document_id} ownership token does not match the claimed attempt"
+                )
+            return document.sha256_checksum
+
     async def _handle_failure(self, document_id: int, token: str, exc: Exception) -> None:
         """Record a storage/extraction failure and raise the service error.
 
@@ -246,7 +290,7 @@ class DocumentProcessingService:
         code, message = _classify_failure(exc)
         try:
             async with self._session.begin():
-                await self._documents.fail_processing(
+                updated = await self._documents.fail_processing(
                     document_id,
                     token,
                     error_code=str(code),
@@ -259,4 +303,12 @@ class DocumentProcessingService:
             # stays attached as its implicit ``__context__`` because the raise
             # happens while the recording exception is being handled.
             raise ExtractionFailedError(str(code), message) from exc
+        if updated is None:
+            # The token guard matched zero rows: ownership was stolen,
+            # recovered (lease expiry) or replaced during extraction. A stale
+            # attempt must not persist a failed outcome either, so the run is
+            # reported as an ownership conflict instead.
+            raise DocumentStateConflictError(
+                f"document {document_id} ownership was lost during processing"
+            )
         raise ExtractionFailedError(str(code), message) from exc
