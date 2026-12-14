@@ -207,6 +207,7 @@ ResearchOS/
 │       ├── documents/
 │       │   ├── __init__.py
 │       │   ├── models.py
+│       │   ├── repository.py
 │       │   └── storage/
 │       │       ├── __init__.py
 │       │       ├── base.py
