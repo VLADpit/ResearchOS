@@ -4,8 +4,10 @@
 
 The project is developed as a **modular monolith** with clear boundaries between API, application services, data persistence, and external research providers.
 
-> **Current milestone:** Sprint 1 — Paper Discovery.  
-> The engineering foundation, OpenAlex provider, persistence layer and the Paper Discovery REST API are implemented.
+> **Current milestone:** Sprint 2 — Document Processing & Structuring (foundation).
+> Paper Discovery (Sprint 1) and PDF ingestion, extraction, worker processing, and
+> structural segmentation (Sprint 2 foundation) are implemented.
+> **Next milestone (planned):** EN→RU Translation Engine (`documents/translation/`, not implemented).
 
 ---
 
@@ -90,6 +92,39 @@ Implemented:
   default (`WORKER_ENABLED=false`).
 
 Planned (not yet implemented): document retrieval of extracted content.
+
+### Document Structuring
+
+Implemented (`src/researchos/documents/structuring/`):
+
+- `DocumentStructurer` protocol and heuristic-segmenter v0.1.0 implementation
+  (`heuristics/`: heading detector, paragraph splitter, section classifier).
+- DTOs with provenance spans referencing exact page text (`SourcePageDTO`,
+  `SourceSpan`, `SectionDTO`, `ParagraphDTO`).
+- `StructuredExtraction` ORM model + Alembic migration
+  `0005_create_structured_extractions`; append-only artifacts deduplicated by
+  source extraction + structurer name/version/input hash.
+- Idempotent `POST .../structure` endpoint plus list/latest/by-id retrieval
+  endpoints (see Document API table below).
+
+### Planned: EN→RU Translation Engine (not implemented)
+
+Design target only — no code exists yet. See `docs/architecture.md` §7,
+`docs/api_design.md` §11–12, `docs/database_design.md` and
+`docs/development_roadmap.md` §5 for the planned design:
+
+- Module boundary: `documents/translation/`.
+- Input: one concrete `StructuredExtraction` artifact.
+- `TranslationProvider` abstraction; EN→RU first pair; model and provider
+  replaceable, no LLM SDK hardcoded.
+- Section context (heading + label), glossary support.
+- Preserved: structure, formulas, numbers, references, provenance.
+- Immutable original text and previous translations (versioned runs).
+- Persistence: `TranslationRun` + `TranslatedSegment` tables (planned).
+- Separate PostgreSQL-backed worker; completeness/integrity verification.
+
+This is the only sanctioned LLM-backed feature; LangChain/LangGraph, Qdrant,
+and microservices remain out of scope.
 
 ### Document Processing Worker
 
@@ -486,10 +521,25 @@ ResearchOS/
 │       │   │   ├── exceptions.py
 │       │   │   ├── service.py
 │       │   │   └── worker.py
-│       │   └── storage/
+│       │   ├── storage/
+│       │   │   ├── __init__.py
+│       │   │   ├── base.py
+│       │   │   └── local.py
+│       │   └── structuring/
 │       │       ├── __init__.py
 │       │       ├── base.py
-│       │       └── local.py
+│       │       ├── dto.py
+│       │       ├── exceptions.py
+│       │       ├── provenance.py
+│       │       ├── repository.py
+│       │       ├── serialization.py
+│       │       ├── service.py
+│       │       └── heuristics/
+│       │           ├── __init__.py
+│       │           ├── heading_detector.py
+│       │           ├── paragraph_splitter.py
+│       │           ├── section_classifier.py
+│       │           └── segmenter.py
 │       ├── health/
 │       ├── papers/
 │       │   ├── dto.py

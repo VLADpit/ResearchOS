@@ -17,40 +17,50 @@ The project must remain a maintainable modular monolith. Do not introduce distri
 
 ## 2. Current milestone
 
-**Current milestone: Sprint 1 — Paper Discovery.**
+**Current milestone: Sprint 2 — Document Processing & Structuring (foundation).**
 
-Sprint 0 engineering foundation is implemented. Sprint 1 establishes the first complete publication discovery and persistence workflow.
+Implemented: Sprint 0 engineering foundation; Sprint 1 Paper Discovery
+(OpenAlex provider, persistence, deduplication, REST API); Sprint 2 document
+ingestion with content-addressed storage, PDF text extraction
+(`PypdfExtractor`), a persistent PostgreSQL-backed processing worker, and
+document structuring (`DocumentStructurer` + heuristic-segmenter v0.1.0 with
+provenance spans, append-only `StructuredExtraction` artifacts).
 
-### Sprint 1 scope
+### Next milestone (planned, not started): EN→RU Translation Engine
 
-- Provider-independent paper data model.
-- Provider abstraction.
-- OpenAlex integration.
-- External metadata validation and normalization.
-- Repository and PostgreSQL persistence.
-- Deduplication using provider and external identifiers.
-- Application service coordinating provider and repository.
-- REST API:
-  - `POST /api/v1/papers/search`
-  - `GET /api/v1/papers`
-  - `GET /api/v1/papers/{paper_id}`
-- Unit and PostgreSQL integration tests.
-- Accurate documentation.
+Target design lives in `docs/architecture.md` §7, `docs/api_design.md` §11–12
+and `docs/development_roadmap.md` §5. Fixed architectural decisions:
+
+- Module boundary: `documents/translation/`.
+- Input is one concrete `StructuredExtraction` artifact.
+- Original text and all previous translations are immutable and versioned.
+- `TranslationProvider` abstraction: model and provider are replaceable; no
+  LLM SDK is hardcoded outside the module.
+- Language pair EN→RU; per-section context (heading + label); glossary support.
+- Must preserve document structure, formulas, numbers, references, and
+  provenance offsets.
+- Persistence via planned `TranslationRun` + `TranslatedSegment` tables.
+- A separate PostgreSQL-backed worker (same claim/lease/retry pattern as
+  `documents.processing.worker`); no message broker.
+- Completeness and integrity verification of every translation run.
 
 ### Out of scope
 
 Do not implement the following unless the user explicitly changes the milestone:
 
-- PDF downloading or parsing.
 - Embeddings or semantic search.
 - RAG.
 - Qdrant or other vector databases.
 - LangChain or LangGraph.
-- LLM provider integrations.
 - Autonomous or multi-agent workflows.
 - PyTorch, Transformers, CUDA or model training.
 - Frontend.
 - Microservices, Kafka, Kubernetes or Neo4j.
+- Any LLM usage beyond the planned Translation Engine, and any LLM dependency
+  before the Translation Engine milestone is approved.
+
+PDF ingestion/parsing, structured segmentation, and the PostgreSQL-backed
+processing worker ARE implemented; do not re-restrict them.
 
 Do not expand the task scope because a future feature may eventually need it.
 
@@ -83,6 +93,10 @@ Expected responsibilities:
 - `api/`: FastAPI dependency providers and HTTP-level integration.
 - `papers/`: paper domain model, DTOs, API schemas, repository and service.
 - `providers/`: external scholarly provider interfaces and implementations.
+- `documents/`: document ingestion, storage adapter, PDF extraction engine,
+  PostgreSQL-backed processing worker, and structural segmentation with
+  provenance (subpackages: `storage/`, `extraction/`, `processing/`,
+  `structuring/`; planned `translation/`).
 - `health/`: health and readiness endpoints.
 
 ### Dependency direction
@@ -232,7 +246,8 @@ A passing local test suite does not prove that GitHub Actions passed. Check the 
 - Use `uv add` or `uv add --dev`.
 - Keep `uv.lock` synchronized and committed.
 - Explain why each new dependency is necessary.
-- Avoid heavyweight ML/LLM dependencies during Sprint 1.
+- Avoid heavyweight ML/LLM dependencies until the Translation Engine milestone
+  is explicitly approved; then confine LLM SDK usage to `documents/translation/`.
 
 ## 12. Documentation
 

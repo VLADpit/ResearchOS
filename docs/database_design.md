@@ -1,8 +1,10 @@
 # ResearchOS Database Design
 
-> **Status:** Design document (Sprint 0). Nothing described here is implemented.
-> **Constraint:** No AI agents, RAG, embeddings, LLM integrations, Qdrant, or
-> microservices. Database design covers relational schema only.
+> **Status:** Sections 1–7 describe the **implemented** schema (migrations
+> `0001`–`0005`). Section 8 describes **planned** Translation tables — they do
+> not exist yet.
+> **Constraint:** No AI agents, RAG, embeddings, Qdrant, or microservices.
+> Database design covers relational schema only.
 
 ## 1. Overview
 
@@ -17,92 +19,126 @@ its tables, and no module mutates another module's tables directly.
 
 | Boundary | Rule |
 |----------|------|
-| **Module table ownership** | `users` owns `users`; `projects` owns `projects` and `project_members`; `documents` owns `documents`; `tasks` owns `tasks`. |
-| **Cross-module references** | Foreign keys may point from one module's table to another's (e.g. `projects.owner_id → users.id`), but the referenced module is the source of truth for that table. |
+| **Module table ownership** | `papers` owns `papers`; `documents` owns `documents`, `extraction_results`, `structured_extractions`. The planned `documents.translation` subpackage will own its own translation tables. |
+| **Cross-module references** | Foreign keys may point from one module's table to another's (e.g. `documents.paper_id → papers.id`, `ON DELETE RESTRICT`), but the referenced module is the source of truth for that table. |
 | **No shared tables** | Feature modules do not create or share generic "blobs" or "metadata" tables across module lines without explicit ownership. |
 | **Schema** | All tables live in the `public` schema. Module ownership is logical (naming + Alembic migration files), not enforced by PostgreSQL schemas. |
-| **Migration tooling** | Alembic, one migration directory at `alembic/`, migrations created per feature module and applied sequentially to the single database. |
+| **Migration tooling** | Alembic at `alembic/`, migrations created per feature module and applied sequentially to the single database. |
 
 ## 3. Naming conventions
 
 | Object | Convention | Example |
 |--------|------------|---------|
-| Tables | `snake_case`, plural | `users`, `projects`, `project_members` |
-| Primary keys | `id`, `UUID` or `BIGINT` | `id UUID PRIMARY KEY DEFAULT gen_random_uuid()` |
-| Foreign keys | `<module>_<table>_<column>_fkey` | `projects_owner_id_fkey` |
-| Indexes | `ix_<table>_<column>` | `ix_projects_owner_id` |
-| Constraints | `uq_<table>_<column>` / `ck_<table>_<condition>` | `uq_users_email` |
-| Alembic migrations | `<rev>_<slug>.py` | `0001_create_users_table.py` |
+| Tables | `snake_case`, plural | `papers`, `documents`, `extraction_results` |
+| Primary keys | `id`, autoincrement integer | `id Integer PRIMARY KEY` |
+| Foreign keys | declared inline with `ondelete="RESTRICT"` | `documents.paper_id → papers.id` |
+| Indexes | SQLAlchemy-managed `ix_<table>_<column>` | `ix_documents_paper_id` |
+| Constraints | `uq_<table>_<columns>` / `ck_<table>_<condition>` | `uq_papers_source_external_id` |
+| Alembic migrations | `<rev>_<slug>.py` | `0001_create_papers_table.py` |
 
-## 4. Planned tables (Sprint 0+)
+## 4. Implemented tables (migrations 0001–0005)
 
-### `core` (shared)
+### `papers` (migration 0001)
 
-| Table | Purpose | Owned by |
-|-------|---------|----------|
-| `alembic_version` | Alembic version tracking | Alembic / core |
+Provider-independent scientific paper record.
 
-### `users`
+Key columns: `source` String(64) NOT NULL, `external_id` String(128) NOT NULL,
+`title` String(512) NOT NULL, `doi` String(256) nullable indexed,
+`publication_year`/`publication_date` nullable, `abstract` Text nullable,
+`authors` JSONB default `[]`, `raw_metadata` JSONB default `{}` (original
+provider record, never exposed via API), `created_at`/`updated_at`.
 
-| Table | Purpose | Key columns |
-|-------|---------|-------------|
-| `users` | User identity and profile | `id`, `email` (unique), `username` (unique), `is_active`, `created_at`, `updated_at` |
+Constraints: `uq_papers_source_external_id` on `(source, external_id)` — the
+authoritative deduplication mechanism.
 
-### `projects`
+### `documents` (migrations 0002–0004)
 
-| Table | Purpose | Key columns |
-|-------|---------|-------------|
-| `projects` | Research projects / workspaces | `id`, `name`, `description`, `owner_id → users.id`, `created_at`, `updated_at` |
-| `project_members` | Project membership | `id`, `project_id → projects.id`, `user_id → users.id`, `role`, `created_at` |
+A PDF attached to a paper, plus processing-lifecycle state.
 
-### `documents`
+Key columns: `paper_id → papers.id` (RESTRICT, indexed), `original_filename`,
+`mime_type`, `file_size_bytes` (CHECK > 0), `sha256_checksum` (indexed),
+`storage_key` (relative content-addressed key, never an absolute path),
+`status` (CHECK IN uploaded/pending/processing/completed/failed),
+`attempts` (CHECK ≥ 0), `error_code`, `error_message`,
+`processing_token` (worker ownership token, NULL = unowned),
+`lease_expires_at` (nullable lease deadline), timestamps.
 
-| Table | Purpose | Key columns |
-|-------|---------|-------------|
-| `documents` | Document metadata & storage references | `id`, `project_id → projects.id`, `filename`, `content_type`, `size_bytes`, `storage_path` (reference only), `created_at`, `updated_at` |
+Constraints: `uq_documents_paper_sha256` on `(paper_id, sha256_checksum)` —
+duplicate upload protection per paper; identical files for different papers
+share one physical storage object.
 
-> Note: `documents` stores metadata and a storage path reference only. No embeddings, no RAG, no vector columns.
+### `extraction_results` (migration 0002)
 
-### `tasks`
+Append-only successful parser-run artifacts. Only successes are stored;
+failures land on `documents.error_code/error_message`.
 
-| Table | Purpose | Key columns |
-|-------|---------|-------------|
-| `tasks` | Background task records | `id`, `task_type`, `status` (pending/in_progress/completed/failed), `payload` (JSON), `result_ref`, `error_message`, `created_at`, `updated_at`, `completed_at` |
+Columns: `document_id → documents.id` (RESTRICT, indexed), `parser_name`,
+`parser_version`, `run_at`, `page_count`, `extracted_metadata` (JSONB),
+`pages` (JSONB array of `{page_number, text}`), `warnings` (JSONB). Multiple
+runs per document are allowed; the latest successful run is selected by
+`run_at` (no `is_current` flag).
 
-> Note: `tasks` stores records only. No worker, scheduler, or queue consumer is implemented.
+### `structured_extractions` (migration 0005)
+
+Append-only structural segmentation artifact over one extraction result.
+
+Columns: `source_extraction_id → extraction_results.id` (RESTRICT),
+`structurer_name`, `structurer_version`, `input_sha256` (CHECK matches
+`^[0-9a-f]{64}$`), `created_at`, `structured_data` (JSONB payload), `warnings`
+(JSONB). No `updated_at`, no mutable flag — append-only by design.
+
+Constraints: `uq_structured_extractions_dedupe` on
+`(source_extraction_id, structurer_name, structurer_version, input_sha256)` —
+idempotent re-runs of the same algorithm over the same input.
+
+The owning document is reachable through `extraction_results.document_id`;
+`structured_extractions` deliberately does not duplicate it.
 
 ## 5. Common columns & mixins (core)
 
-All feature-module tables inherit from a shared SQLAlchemy declarative base in `core`:
+All feature-module tables inherit from the shared declarative base in `core`:
 
-- `id` — primary key
-- `created_at` — `TIMESTAMP`, server default `now()`
-- `updated_at` — `TIMESTAMP`, server default `now()`, updated on change
-
-Soft-delete (`deleted_at`) is an **extension point only**, not part of Sprint 0.
+- `id` — integer primary key
+- `created_at` — timestamptz, server default `now()`
+- `updated_at` — timestamptz where mutable; absent on append-only tables
 
 ## 6. Async session management
 
-- Engine: `create_async_engine("postgresql+asyncpg://...", pool_size=..., max_overflow=...)`
+- Engine: `create_async_engine("postgresql+asyncpg://...", ...)`
 - Session factory: `async_sessionmaker(bind=engine, expire_on_commit=False)`
-- Dependency: `get_session()` yields an `AsyncSession`, commits on success, rolls back on exception, closes on exit.
-- All database access is async; no blocking sync SQLAlchemy calls in request handlers.
+- Dependency: `get_session()` yields an `AsyncSession`; commits/rollbacks are
+  explicit, the session closes on exit.
+- Worker transactions are short single-statement units (claim/renew/recover);
+  no transaction is held during file I/O or parsing.
 
 ## 7. Migration strategy
 
-- Alembic env configured for async SQLAlchemy (`asyncio` mode, `asyncpg` URL).
-- Each feature module's initial tables are introduced in dedicated migration files.
-- Migrations are linear and applied with `alembic upgrade head` at startup or via CI.
-- No data migrations that require downtime are planned for Sprint 0.
+- Alembic env configured for async SQLAlchemy (`asyncpg` URL).
+- Each module/subsystem introduces tables in dedicated linear migrations
+  (`0001`–`0005` today), applied with `alembic upgrade head` locally and in CI.
+- Schema changes always go through migrations; `Base.metadata.create_all()` is
+  never used outside tests.
 
-## 8. Database boundaries for future extension
+## 8. Planned tables: EN→RU Translation Engine (NOT implemented)
 
-| Future area | Boundary (not implemented) |
-|-------------|----------------------------|
-| File storage | `documents.storage_path` references external storage; storage abstraction lives in `extensions/storage` |
-| Auth credentials | `users` table may gain auth-related columns via `extensions/auth` boundary |
-| Agent/task scheduling | `tasks` table may be read by a future scheduler in `extensions/scheduler` |
-| Vectors/embeddings | **Explicitly excluded.** No vector columns, no extension (e.g. pgvector), no Qdrant integration. |
+> **Planned — no migration, model, or column exists yet.** Ownership will be
+> the future `documents/translation/` subpackage.
+
+| Table (planned) | Purpose | Intended key content |
+|-----------------|---------|----------------------|
+| `translation_runs` | One translation run over one specific `StructuredExtraction` | source artifact reference, provider name/version, language pair (`en→ru`), status, attempt/lease fields mirroring the processing worker pattern, completeness/integrity check results, timestamps |
+| `translated_segments` | Per-segment translated output of a run | run reference, segment order, provenance offsets into the source artifact (section/page/line), source text snapshot, translated text, preservation flags (formulas/numbers/references) |
+
+Fixed design rules (approved decisions):
+
+- Original text and every previous translation are **immutable and versioned**;
+  a new run inserts new rows, never updates old ones.
+- Completeness verification: every source segment must be accounted for by a
+  segment row in the run.
+- Integrity: preserved formulas, numbers, citations/references and provenance
+  offsets must survive the round trip.
+- Exact column layout is finalized when the milestone is approved (including
+  the Alembic migration); this document will be updated then.
 
 ## 9. What is NOT in the database
 
@@ -110,3 +146,6 @@ Soft-delete (`deleted_at`) is an **extension point only**, not part of Sprint 0.
 - No RAG document chunks or retrieval indexes.
 - No agent state machines or LLM conversation logs.
 - No Qdrant collections or external NoSQL stores.
+- No `users`, `projects`, or `tasks` tables (earlier planning drafts referred
+  to them; they were never implemented and are not part of the roadmap).
+- No `translation_runs` / `translated_segments` rows yet (planned, §8).

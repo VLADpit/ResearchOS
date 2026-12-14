@@ -1,107 +1,103 @@
 # ResearchOS Development Roadmap
 
-> **Status:** Design document (Sprint 0 planning). Nothing described here is
-> implemented beyond the current `src/researchos/__init__.py` stub.
-> **Constraint:** Modular monolith only. No AI agents, RAG, embeddings, LLM
-> integrations, Qdrant, or microservices at any stage of this roadmap.
+> **Status:** Living document. Sprints 0–2 are implemented in code; later
+> milestones are planned only. Planned items do not exist in code yet.
+> **Constraint:** Modular monolith only. No AI agents, RAG, embeddings,
+> Qdrant, or microservices at any stage of this roadmap. The EN→RU Translation
+> Engine is the single sanctioned LLM-backed feature, entering through the
+> `documents/translation/` module boundary behind a `TranslationProvider`
+> abstraction.
 
 ## 1. Roadmap principles
 
 - **One deployable unit:** All sprints deliver a single FastAPI application
   against one PostgreSQL database.
-- **Module-first:** Each feature is built as a self-contained module
-  (`core`, `users`, `projects`, `documents`, `tasks`) with clear boundaries.
-- **No hidden AI stack:** LLM, embedding, vector-store, and agent capabilities
-  are not part of any sprint unless explicitly added as an extension-boundary
-  stub (see `docs/agent_architecture.md`).
+- **Module-first:** Each feature is built as a self-contained package under
+  `src/researchos/` (`core`, `api`, `papers`, `providers`, `documents`,
+  `health`) with clear boundaries and acyclic dependencies.
+- **No hidden AI stack:** Beyond the planned Translation Engine, LLM,
+  embedding, vector-store, and agent capabilities are excluded at every stage.
 - **Quality gates:** Every sprint must be green on `ruff check`, `ruff format
   --check`, `mypy`, `pytest`, and `alembic upgrade head` before merging.
 
-## 2. Sprint 0 — Foundation (current)
+## 2. Sprint 0 — Engineering foundation (implemented)
 
-**Goal:** Establish the project skeleton, tooling, and database foundation with
-no feature logic.
+Project skeleton, tooling, and database foundation: `src/` layout, FastAPI app
+factory, Pydantic-settings configuration, async SQLAlchemy + Alembic, Docker
+Compose with PostgreSQL, health/readiness endpoints, pytest/ruff/mypy setup,
+GitHub Actions CI, structured logging and global exception handling.
 
-| Deliverable | Description |
-|-------------|-------------|
-| `.gitignore` | Python, venv, `__pycache__`, `.env`, editor/OS artifacts |
-| `README.md` | Purpose, setup (`uv sync`, `uv run researchos`), test/lint commands |
-| `AGENTS.md` | Project constraints, coding standards, command reference |
-| `docs/` | This architecture documentation set |
-| `core/config.py` | `pydantic-settings` `BaseSettings` (DATABASE_URL, APP_ENV, etc.) |
-| `core/database.py` | Async SQLAlchemy engine, `async_sessionmaker`, `get_session` dependency |
-| `core/base.py` | Declarative base + `created_at`/`updated_at` mixins |
-| `core/exceptions.py` | Domain/application exception hierarchy |
-| Alembic setup | `alembic.ini`, `alembic/env.py` (async), migration directory |
-| `users/models.py` + migration | `users` table |
-| `tests/` skeleton | `conftest.py`, asyncio test mode, empty test suite |
-| Tool config | `[tool.ruff]`, `[tool.mypy]`, `[tool.pytest.ini_options]` in pyproject.toml |
-| Verification | `ruff check && ruff format --check && mypy && pytest && alembic upgrade head` all green |
+## 3. Sprint 1 — Paper Discovery (implemented)
 
-**Definition of done:** Clean install via `uv sync --locked`, app imports and
-`uv run researchos` runs, migrations apply, lint/type/test suite passes.
+- Provider-independent `Paper` model and `InternalPaperDTO`.
+- `PaperProvider` abstraction + OpenAlex integration with response validation,
+  normalization, bounded retries, optional API key.
+- `PaperRepository` with `(source, external_id)` deduplication and conflict-
+  tolerant bulk persistence; `PaperService` coordination.
+- REST API: `POST /api/v1/papers/search`, `GET /api/v1/papers`,
+  `GET /api/v1/papers/{paper_id}`.
+- Unit tests (mocked HTTP) + PostgreSQL integration tests.
 
-## 3. Sprint 1 — Identity and projects
+## 4. Sprint 2 — Document Processing and Structuring (implemented, foundation)
 
-**Goal:** Users can register and own research projects.
+| Area | Deliverables | Status |
+|------|--------------|--------|
+| Storage | Content-addressed `StorageAdapter` protocol + local implementation (SHA-256, atomic writes) | Implemented |
+| Ingestion | `DocumentService` PDF upload (signature validation, 50 MiB cap, dedup per paper) | Implemented |
+| Extraction | `PdfExtractor` protocol + `PypdfExtractor`; append-only `ExtractionResult` rows | Implemented |
+| Worker | Persistent PostgreSQL-backed worker: atomic claim, ownership token, leases, crash recovery, bounded retries (disabled by default via `WORKER_ENABLED=false`) | Implemented |
+| Retrievability | Extraction latest/history/single-result endpoints | Implemented |
+| Structuring | `DocumentStructurer` contract + heuristic-segmenter v0.1.0; provenance spans; idempotent `StructuredExtraction` artifacts; list/latest/by-id endpoints | Implemented |
+| Benchmark corpus | Segmentation benchmark corpus, manifest, evaluator schemas, gold draft annotations (adjudication pending) | Implemented (benchmark scope) |
 
-| Module | Deliverables |
-|--------|--------------|
-| `users` | `schemas.py`, `repository.py`, `service.py`, `router.py` (CRUD), migrations |
-| `projects` | `projects` and `project_members` tables, CRUD routers, service layer |
-| `api` | Router composition for `/api/v1/users`, `/api/v1/projects`, health endpoints |
-| `tests` | Tests for users and projects modules (service + repository level) |
-| `docs` | Update `docs/api_design.md` with concrete schemas |
+## 5. Milestone: EN→RU Translation Engine (planned, next)
 
-**Definition of done:** Full CRUD for users and projects via HTTP, migrations
-apply cleanly, test coverage for new modules, lint/type/tests green.
+Goal: translate a concrete `StructuredExtraction` artifact into Russian while
+preserving structure, formulas, numbers, references, and provenance.
 
-## 4. Sprint 2 — Documents and task records
+Sequence (each step gated on quality checks):
 
-**Goal:** Document metadata storage and asynchronous task tracking.
+1. **Contract design** — `TranslationProvider` protocol, DTOs, glossary shape;
+   approval of planned tables `TranslationRun` + `TranslatedSegment` and an
+   Alembic migration.
+2. **Persistence** — models + migration for translation run/segment tables
+   (owned by the translation module), versioned and immutable: original text
+   and previous translations are never mutated.
+3. **Service** — `TranslationService`: input is one specific
+   `StructuredExtraction`; per-section context (heading + label); completeness
+   and integrity verification (every source segment accounted for).
+4. **First provider** — one concrete replaceable EN→RU provider; no LLM SDK is
+   hardcoded; the model and provider stay swappable behind the abstraction.
+5. **Worker** — separate PostgreSQL-backed worker reusing the processing
+   worker pattern (atomic claim, lease, bounded retries); no message broker.
+6. **API** — planned route
+   `POST /api/v1/documents/{document_id}/structured-extractions/{extraction_id}/translate`
+   plus run-status and translated-segment retrieval (design in
+   `docs/api_design.md` §11–12).
 
-| Module | Deliverables |
-|--------|--------------|
-| `documents` | `documents` table (metadata + storage path reference), CRUD routers |
-| `tasks` | `tasks` table (status, payload, result ref), routers to create and poll tasks |
-| `tests` | Tests for documents and tasks modules |
-| `docs` | Update database design and API design docs |
+**Definition of done:** a completed run produces `TranslationRun` +
+`TranslatedSegment` rows that pass completeness/integrity checks; originals and
+earlier runs remain immutable; provider is replaced in tests by a fake.
 
-**Constraint reminder:** `documents` stores references only. No embeddings, no
-RAG, no vector columns. `tasks` stores records only; no worker/scheduler.
+## 6. Later extension points (unplanned)
 
-## 5. Sprint 3 — Hardening and observability
+These are boundaries only; no implementation is committed by this roadmap.
 
-**Goal:** Production-readiness within the monolith.
+| Future area | Extension boundary | Constraint |
+|-------------|--------------------|------------|
+| Additional providers | `providers/` | Must return provider-independent DTOs; no direct DB access |
+| Retrieval/evidence | new module | Must not bypass module boundaries; vector stores still excluded unless the milestone explicitly changes |
+| Auth/users/projects | `users`, `projects` modules or `extensions/auth` | Routes versioned under `/api/v1` |
+| Reports | new module | Must preserve traceability to sources |
 
-| Area | Deliverables |
-|------|--------------|
-| `core` | Structured logging, request ID middleware, global exception handlers |
-| `api` | OpenAPI documentation review, pagination standards |
-| `tests` | Integration tests with test database, CI pipeline configuration |
-| `docs` | Operational runbook, environment variable reference |
+## 7. What is explicitly out of scope at every stage
 
-## 6. Future extension points (sprints 4+, not planned)
-
-These are **boundaries only**. No implementation is committed by this roadmap.
-
-| Future area | Extension boundary | Status |
-|-------------|-------------------|--------|
-| Authentication | `extensions/auth`, `/api/v1/auth/*` | Stub directory only |
-| File storage | `extensions/storage`, document upload/download | Stub directory only |
-| Notifications | `extensions/notifications` | Stub directory only |
-| Scheduler / workers | `extensions/scheduler`, reads `tasks` table | Stub directory only |
-| Agent capabilities | `extensions/agent` | Stub directory only; **no LLM/RAG/Qdrant** |
-
-## 7. What is explicitly out of scope for all sprints
-
-- Microservices or inter-service communication.
-- AI agents, agent orchestration frameworks.
-- LLM providers or SDKs.
-- Embedding models or generation pipelines.
-- RAG document retrieval.
-- Qdrant or any vector database.
-- Background worker processes beyond task-record storage (Sprint 2).
+- Microservices, Kafka, Kubernetes, inter-service RPC.
+- Autonomous or multi-agent workflows; LangChain/LangGraph.
+- Embeddings, RAG, Qdrant or any vector database.
+- PyTorch, Transformers, CUDA, model training.
+- Frontend application.
+- LLM usage beyond the planned Translation Engine.
 
 ## 8. Cadence and quality gates
 
