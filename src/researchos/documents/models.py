@@ -78,6 +78,12 @@ class Document(Base):
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Ownership token of an in-flight processing run. ``NULL`` means nobody
+    # owns the document; a run atomically claims ownership with a unique
+    # token (status-only guards cannot exclude concurrent reprocessing of
+    # ``completed`` documents) and must present that exact token when it
+    # persists its outcome. Terminal transitions clear the token.
+    processing_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -1,19 +1,23 @@
 """Persistence layer for documents.
 
-The repository owns PostgreSQL-specific persistence operations for
-:class:`~researchos.documents.models.Document` records only: conflict-tolerant
-creation against the ``(paper_id, sha256_checksum)`` unique constraint,
-lookups, paginated listing and database-level status updates. It never
+The repository owns PostgreSQL-specific persistence operations for the
+documents domain: :class:`~researchos.documents.models.Document` records
+(conflict-tolerant creation against the ``(paper_id, sha256_checksum)``
+unique constraint, lookups, paginated listing and database-level status
+updates) and append-only :class:`~researchos.documents.models.ExtractionResult`
+artifacts. It never
 touches the filesystem, storage adapters, external APIs or HTTP, and it
 never commits or rolls back: transaction boundaries belong to the caller
 (the future service layer), which supplies the session via its constructor.
 """
 
+from collections.abc import Sequence
+
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from researchos.documents.models import Document, DocumentStatus
+from researchos.documents.models import Document, DocumentStatus, ExtractionResult
 from researchos.documents.storage.base import validate_checksum
 
 _MAX_PER_PAGE = 100
@@ -187,3 +191,175 @@ class DocumentRepository:
             update(Document).where(Document.id == document_id).values(**values).returning(Document)
         )
         return result.scalar_one_or_none()
+
+    async def update_status_if_status(
+        self,
+        document_id: int,
+        status: DocumentStatus | str,
+        expected_status: DocumentStatus | str,
+        *,
+        attempts: int | None = None,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        clear_error_fields: bool = False,
+    ) -> Document | None:
+        """Update processing state only when the current status matches.
+
+        This is the optimistic-concurrency variant of :meth:`update_status`
+        used by the processing service: the UPDATE carries
+        ``WHERE status = expected_status`` so a run whose expected state was
+        changed by a concurrent actor updates zero rows and returns ``None``
+        instead of silently overwriting the new state. Under READ COMMITTED
+        the statement waits for the competing transaction's row lock and then
+        re-evaluates the predicate against the committed row version.
+
+        Field semantics mirror :meth:`update_status` (``attempts``,
+        ``error_code`` and ``error_message`` are written only when supplied),
+        plus ``clear_error_fields``: when ``True``, ``error_code`` and
+        ``error_message`` are explicitly set to ``NULL`` (used when a run
+        completes successfully and previous failure state must be removed).
+        ``clear_error_fields`` takes precedence over supplied error values.
+        Returns the updated document or ``None`` for a missing id or a lost
+        race. Does not commit.
+        """
+        try:
+            normalized_status = DocumentStatus(status).value
+            normalized_expected = DocumentStatus(expected_status).value
+        except ValueError as exc:
+            raise ValueError(f"unsupported document status: {status!r}") from exc
+
+        values: dict[str, object] = {"status": normalized_status}
+        if attempts is not None:
+            values["attempts"] = attempts
+        if error_code is not None:
+            values["error_code"] = error_code
+        if error_message is not None:
+            values["error_message"] = error_message
+        if clear_error_fields:
+            values["error_code"] = None
+            values["error_message"] = None
+
+        result = await self._session.execute(
+            update(Document)
+            .where(Document.id == document_id, Document.status == normalized_expected)
+            .values(**values)
+            .returning(Document)
+        )
+        return result.scalar_one_or_none()
+
+    async def acquire_processing(
+        self,
+        document_id: int,
+        token: str,
+        expected_statuses: Sequence[str],
+    ) -> Document | None:
+        """Atomically claim processing ownership for one attempt.
+
+        The claim succeeds only while the document is in one of
+        *expected_statuses* **and** unowned (``processing_token IS NULL``);
+        the row then moves to ``processing`` and carries *token*. Because
+        the guard includes the token column, a status-only comparison can no
+        longer let two concurrent reprocessing attempts of a ``completed``
+        document both succeed: the loser's UPDATE matches zero rows under
+        READ COMMITTED (it waits for the winner's row lock, then
+        re-evaluates the predicate) and gets ``None``. Does not commit.
+        """
+        result = await self._session.execute(
+            update(Document)
+            .where(
+                Document.id == document_id,
+                Document.status.in_(list(expected_statuses)),
+                Document.processing_token.is_(None),
+            )
+            .values(status=DocumentStatus.PROCESSING.value, processing_token=token)
+            .returning(Document)
+        )
+        return result.scalar_one_or_none()
+
+    async def complete_processing(self, document_id: int, token: str) -> Document | None:
+        """Persist the successful outcome of the token-owning attempt.
+
+        Updates the row only while it still carries *token*: a stale attempt
+        (its ownership stolen or replaced) matches zero rows and returns
+        ``None``, so its caller can roll back the whole transaction. On
+        success the token is cleared (ownership released), the status becomes
+        ``completed`` and stale error fields are removed. Does not commit.
+        """
+        result = await self._session.execute(
+            update(Document)
+            .where(Document.id == document_id, Document.processing_token == token)
+            .values(
+                status=DocumentStatus.COMPLETED.value,
+                processing_token=None,
+                error_code=None,
+                error_message=None,
+            )
+            .returning(Document)
+        )
+        return result.scalar_one_or_none()
+
+    async def fail_processing(
+        self,
+        document_id: int,
+        token: str,
+        error_code: str,
+        error_message: str,
+    ) -> Document | None:
+        """Record the failed outcome of the token-owning attempt.
+
+        Guarded by *token* like :meth:`complete_processing`: an attempt whose
+        ownership was replaced leaves the document untouched and returns
+        ``None``. On success the status becomes ``failed``, the token is
+        cleared (ownership released) and the safe error fields are written.
+        Does not commit.
+        """
+        result = await self._session.execute(
+            update(Document)
+            .where(Document.id == document_id, Document.processing_token == token)
+            .values(
+                status=DocumentStatus.FAILED.value,
+                processing_token=None,
+                error_code=error_code,
+                error_message=error_message,
+            )
+            .returning(Document)
+        )
+        return result.scalar_one_or_none()
+
+
+class ExtractionResultRepository:
+    """Append-only persistence operations for :class:`ExtractionResult`.
+
+    Successful parser runs always insert a new row; nothing here updates or
+    deletes previous artifacts, so extraction history is preserved even when
+    later runs fail or reprocess the same document. Like
+    :class:`DocumentRepository`, this class never commits: the caller owns
+    transaction boundaries.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def add(self, result: ExtractionResult) -> ExtractionResult:
+        """Register *result* and flush it inside the caller's transaction.
+
+        Flush (not commit) keeps the atomicity of the surrounding unit of
+        work: the caller can still roll back the insert together with any
+        other writes made in the same transaction.
+        """
+        self._session.add(result)
+        await self._session.flush()
+        return result
+
+    async def list_by_document(self, document_id: int) -> list[ExtractionResult]:
+        """Return all extraction artifacts of one document, oldest first.
+
+        Ordering is deterministic (``id`` ascending); the newest successful
+        run is the last element. Does not commit.
+        """
+        result = await self._session.execute(
+            select(ExtractionResult)
+            .where(ExtractionResult.document_id == document_id)
+            .order_by(ExtractionResult.id)
+        )
+        return list(result.scalars())

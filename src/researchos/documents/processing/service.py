@@ -1,0 +1,262 @@
+"""Application service coordinating a single document processing run.
+
+:class:`DocumentProcessingService` ties together existing abstractions —
+:class:`~researchos.documents.models.Document` lookup,
+:class:`~researchos.documents.storage.base.StorageAdapter` read,
+:class:`~researchos.documents.extraction.base.PdfExtractor` parse and
+:class:`~researchos.documents.models.ExtractionResult` persistence — without
+duplicating any of their logic. It is independent of FastAPI and never
+creates sessions itself.
+
+The workflow is explicitly phased so that no database transaction stays
+open while blocking file I/O or PDF parsing runs:
+
+- Phase A (short transaction): load the Document, validate its status and
+  atomically claim processing ownership by writing a unique
+  ``processing_token`` (only possible while the document is unowned). The
+  transaction is closed before any storage access.
+- Phase B (no transaction, worker thread): open the stored object and run
+  the extractor via ``asyncio.to_thread``; the stream is closed
+  deterministically and the PDF is read exactly once.
+- Phase C (short transaction): insert the new ExtractionResult and mark the
+  Document ``completed`` guarded by the same ownership token, clearing the
+  token and stale error fields in the same commit. A stale or stolen token
+  matches zero rows, so both writes roll back together.
+
+Ownership is the mutual-exclusion mechanism: a status-only guard cannot
+exclude two concurrent reprocessing attempts of a ``completed`` document
+(the status value never changes), but the token claim can — the second
+attempt's conditional UPDATE matches zero rows and raises
+:class:`~researchos.documents.processing.exceptions.DocumentStateConflictError`
+before any extraction starts. Both terminal transitions (success and
+failure) clear the token, releasing ownership for the next attempt.
+
+Accepted input statuses are ``processing`` (the state a worker claims a
+document in) and ``completed`` (explicit reprocessing, which appends a new
+ExtractionResult and preserves history). ``pending``, ``uploaded`` and
+``failed`` documents are rejected with
+:class:`~researchos.documents.processing.exceptions.InvalidDocumentStatusError`;
+claiming ``pending`` documents is the future worker's responsibility and is
+never done here.
+
+On storage or extraction failure the service records a stable error code
+and a safe message on the Document (separate short transaction, guarded by
+the ownership token) and raises
+:class:`~researchos.documents.processing.exceptions.ExtractionFailedError`.
+Persistence failures propagate unchanged and are never disguised as
+parsing failures; if the failed status itself cannot be recorded (database
+unavailable), the original error still propagates with the recording
+failure attached as context.
+"""
+
+import asyncio
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from researchos.documents.extraction import (
+    EncryptedPdfError,
+    ExtractedDocumentDTO,
+    InvalidPdfError,
+    PdfExtractionError,
+    PdfExtractor,
+    PdfReadError,
+)
+from researchos.documents.models import DocumentStatus, ExtractionResult
+from researchos.documents.repository import DocumentRepository, ExtractionResultRepository
+from researchos.documents.storage import (
+    ChecksumMismatchError,
+    ObjectNotFoundError,
+    StorageAdapter,
+    StorageError,
+)
+
+from .exceptions import (
+    DocumentNotFoundError,
+    DocumentStateConflictError,
+    ExtractionFailedError,
+    InvalidDocumentStatusError,
+    ProcessingErrorCode,
+)
+
+# Input statuses accepted by this service. ``pending`` documents must be
+# claimed (atomically moved to ``processing``) by the future worker first;
+# ``uploaded``/``failed`` are rejected to keep state transitions explicit.
+_PROCESSABLE_STATUSES = frozenset({DocumentStatus.PROCESSING.value, DocumentStatus.COMPLETED.value})
+
+
+def _classify_failure(exc: BaseException) -> tuple[ProcessingErrorCode, str]:
+    """Map a storage/extraction failure to a stable code and a safe message.
+
+    Messages are generic by design: upstream exception text may contain
+    internal details (paths, parser internals) that must never be persisted
+    in ``Document.error_message``.
+    """
+    if isinstance(exc, ObjectNotFoundError):
+        return ProcessingErrorCode.STORAGE_OBJECT_MISSING, "Stored document object is missing."
+    if isinstance(exc, ChecksumMismatchError):
+        return (
+            ProcessingErrorCode.STORAGE_CHECKSUM_MISMATCH,
+            "Stored document failed checksum verification.",
+        )
+    if isinstance(exc, StorageError):
+        return ProcessingErrorCode.STORAGE_ERROR, "Document storage backend error."
+    if isinstance(exc, InvalidPdfError):
+        return ProcessingErrorCode.PDF_INVALID, "Document content is not a valid PDF."
+    if isinstance(exc, EncryptedPdfError):
+        return ProcessingErrorCode.PDF_ENCRYPTED, "Document PDF is encrypted."
+    if isinstance(exc, PdfReadError):
+        return ProcessingErrorCode.PDF_READ_FAILED, "Document PDF could not be parsed."
+    if isinstance(exc, PdfExtractionError):
+        return ProcessingErrorCode.PDF_EXTRACTION_FAILED, "PDF text extraction failed."
+    return ProcessingErrorCode.EXTRACTION_UNEXPECTED, "Unexpected extraction failure."
+
+
+def _build_extraction_result(document_id: int, dto: ExtractedDocumentDTO) -> ExtractionResult:
+    """Convert an extraction DTO into a persistence-ready ORM row.
+
+    The conversion is explicit and JSON-safe: nested page/warning dataclasses
+    become plain dicts of strings and ints (JSONB-compatible without losing
+    structure), and ``run_at`` is set explicitly as a timezone-aware UTC
+    timestamp.
+    """
+    return ExtractionResult(
+        document_id=document_id,
+        parser_name=dto.parser_name,
+        parser_version=dto.parser_version,
+        page_count=dto.page_count,
+        extracted_metadata=dict(dto.extracted_metadata),
+        pages=[{"page_number": page.page_number, "text": page.text} for page in dto.pages],
+        warnings=[
+            {
+                "code": str(warning.code),
+                "message": warning.message,
+                "page_number": warning.page_number,
+            }
+            for warning in dto.warnings
+        ],
+        run_at=datetime.now(timezone.utc),
+    )
+
+
+class DocumentProcessingService:
+    """Coordinates storage read, extraction and result persistence for one run.
+
+    Dependencies (session, storage adapter, extractor) are injected; the
+    service owns transaction boundaries and never commits partial state.
+    """
+
+    def __init__(
+        self, session: AsyncSession, storage: StorageAdapter, extractor: PdfExtractor
+    ) -> None:
+        self._session = session
+        self._storage = storage
+        self._extractor = extractor
+        self._documents = DocumentRepository(session)
+        self._results = ExtractionResultRepository(session)
+
+    async def process_document(self, document_id: int) -> ExtractionResult:
+        """Run one extraction pass and persist its result atomically.
+
+        Returns:
+            The persisted :class:`ExtractionResult` row (committed together
+            with the ``completed`` status update).
+
+        Raises:
+            DocumentNotFoundError: no document with *document_id* exists.
+            InvalidDocumentStatusError: the document's current status is not
+                ``processing`` or ``completed``.
+            ExtractionFailedError: storage or extraction failed; the failed
+                status and safe error fields were recorded on the Document.
+            DocumentStateConflictError: ownership could not be claimed (another
+                attempt owns the document) or was lost during the run; nothing
+                was persisted.
+        """
+        token, checksum = await self._load_and_claim(document_id)
+
+        try:
+            dto = await asyncio.to_thread(self._read_and_extract, checksum)
+        except Exception as exc:
+            await self._handle_failure(document_id, token, exc)
+
+        result = _build_extraction_result(document_id, dto)
+        async with self._session.begin():
+            await self._results.add(result)
+            completed = await self._documents.complete_processing(document_id, token)
+            if completed is None:
+                # Stale attempt: ownership was stolen or replaced during
+                # extraction, so the token guard matches zero rows and both
+                # writes roll back together.
+                raise DocumentStateConflictError(
+                    f"document {document_id} ownership was lost during processing"
+                )
+        return result
+
+    def _read_and_extract(self, checksum: str) -> ExtractedDocumentDTO:
+        """Open the stored object and extract its content; runs in a thread.
+
+        Synchronous by design: both the storage read and ``pypdf`` parsing
+        are blocking operations. The stream is closed on every path and the
+        PDF is read exactly once.
+        """
+        with self._storage.open_read(checksum) as stream:
+            return self._extractor.extract(stream)
+
+    async def _load_and_claim(self, document_id: int) -> tuple[str, str]:
+        """Phase A: validate the document and claim ownership atomically.
+
+        The status validation and the conditional token claim run in the
+        same short transaction, so two concurrent attempts can never both
+        own the document: the loser's claim UPDATE matches zero rows (its
+        transaction waits for the winner's row lock under READ COMMITTED,
+        then re-evaluates the ``processing_token IS NULL`` predicate).
+
+        Returns ``(token, sha256_checksum)``; the transaction is closed
+        before any blocking work happens.
+        """
+        token = uuid4().hex
+        async with self._session.begin():
+            document = await self._documents.get_by_id(document_id)
+            if document is None:
+                raise DocumentNotFoundError(f"document {document_id} does not exist")
+            if document.status not in _PROCESSABLE_STATUSES:
+                raise InvalidDocumentStatusError(
+                    f"document {document_id} cannot be processed from status {document.status!r}"
+                )
+            claimed = await self._documents.acquire_processing(
+                document_id, token, sorted(_PROCESSABLE_STATUSES)
+            )
+            if claimed is None:
+                raise DocumentStateConflictError(
+                    f"document {document_id} is already owned by another processing attempt"
+                )
+            return token, document.sha256_checksum
+
+    async def _handle_failure(self, document_id: int, token: str, exc: Exception) -> None:
+        """Record a storage/extraction failure and raise the service error.
+
+        The failure state is written in its own short transaction guarded by
+        the ownership token: an attempt whose ownership was replaced leaves
+        the document untouched. When recording itself fails (e.g. the
+        database is unavailable) the failure is *not* claimed as persisted:
+        the original error still propagates with the recording failure
+        attached as implicit exception context.
+        """
+        code, message = _classify_failure(exc)
+        try:
+            async with self._session.begin():
+                await self._documents.fail_processing(
+                    document_id,
+                    token,
+                    error_code=str(code),
+                    error_message=message,
+                )
+        except Exception:
+            # Recording the failed status itself failed (e.g. the database is
+            # unavailable). The failure is NOT claimed as persisted: the
+            # original processing error propagates, and this recording failure
+            # stays attached as its implicit ``__context__`` because the raise
+            # happens while the recording exception is being handled.
+            raise ExtractionFailedError(str(code), message) from exc
+        raise ExtractionFailedError(str(code), message) from exc

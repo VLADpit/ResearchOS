@@ -78,10 +78,55 @@ Implemented:
   file I/O in a worker thread) and the Document API (upload, list, retrieval).
 - PDF extraction engine (`src/researchos/documents/extraction/`): a synchronous,
   infrastructure-free parser layer.
+- `DocumentProcessingService` (`src/researchos/documents/processing/`):
+  coordinates one processing run (storage read → extraction →
+  `ExtractionResult` persistence → status update).
 
-Planned (not yet implemented): processing orchestration (worker that runs the
-extraction engine and persists `ExtractionResult`), automatic status
-transitions and document retrieval of extracted content.
+Planned (not yet implemented): the persistent processing worker that claims
+`pending` documents and invokes the service, retry orchestration and
+document retrieval of extracted content.
+
+### Document Processing Service
+
+`DocumentProcessingService` (injected `AsyncSession`, `StorageAdapter`,
+`PdfExtractor`) processes one document at a time and persists its
+extraction result. It is **not** invoked automatically after upload:
+documents remain in `pending` status until the future worker atomically
+claims them (moving them to `processing`) and calls this service.
+
+Processing lifecycle (three explicit phases, no transaction held during I/O):
+
+1. **Phase A** — load the Document, validate its status and atomically claim
+   processing ownership by writing a unique `processing_token` (only allowed
+   while the document is unowned) in one short transaction. Accepted input
+   statuses: `processing` (worker-claimed) and `completed` (explicit
+   reprocessing). `pending`, `uploaded` and `failed` are rejected with
+   `InvalidDocumentStatusError`.
+2. **Phase B** — read the stored object and run the extractor in a worker
+   thread (`asyncio.to_thread`), outside any database transaction; the file
+   stream is closed deterministically.
+3. **Phase C** — in one short transaction, insert a new `ExtractionResult`
+   and mark the Document `completed`, guarded by the same ownership token;
+   the token and stale error fields are cleared in the same commit. A stale
+   or stolen token matches zero rows, so both writes roll back together.
+
+Mutual exclusion is enforced by the `documents.processing_token` column, not
+by status alone: two concurrent reprocessing attempts of a `completed`
+document cannot both succeed, because the second claim finds the token
+already set (`DocumentStateConflictError` before extraction starts) and a
+stale attempt whose token was replaced cannot persist an
+`ExtractionResult`. Both terminal transitions (success and failure) clear
+the token, releasing ownership for the next attempt.
+
+Failure semantics: storage and extraction failures record a stable
+`error_code` (`storage_object_missing`, `storage_checksum_mismatch`,
+`storage_error`, `pdf_invalid`, `pdf_encrypted`, `pdf_read_failed`,
+`pdf_extraction_failed`, `extraction_unexpected`) and a safe generic message
+on the Document, never an `ExtractionResult`, and raise
+`ExtractionFailedError`. Previous successful `ExtractionResult` rows are
+append-only and survive later failures; every successful run (including
+reprocessing) appends a new row. Persistence failures propagate unchanged
+and are never disguised as parsing failures.
 
 ### PDF Extraction Engine
 
@@ -290,6 +335,10 @@ ResearchOS/
 │       │   │   ├── dto.py
 │       │   │   ├── exceptions.py
 │       │   │   └── pypdf_extractor.py
+│       │   ├── processing/
+│       │   │   ├── __init__.py
+│       │   │   ├── exceptions.py
+│       │   │   └── service.py
 │       │   └── storage/
 │       │       ├── __init__.py
 │       │       ├── base.py
