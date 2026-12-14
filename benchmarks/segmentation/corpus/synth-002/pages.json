@@ -1,0 +1,14 @@
+[
+  {
+    "page_number": 1,
+    "text": "Synthetic Benchmark Document - Page 1\n1. Introduction\nThis document carries running headers and footers on every page.\nHeader and footer lines are not section headings.\n2. Methods\nThe generator emits headers and footers as ordinary text lines.\nPrepared for internal benchmarking only - Page 1"
+  },
+  {
+    "page_number": 2,
+    "text": "Synthetic Benchmark Document - Page 2\n3. Results\nAll headers and footers repeat deterministically across pages.\nPrepared for internal benchmarking only - Page 2"
+  },
+  {
+    "page_number": 3,
+    "text": "Synthetic Benchmark Document - Page 3\n4. References\n[1] A. Author. Synthetic reference one. Journal of Tests, 2026.\n[2] B. Author and C. Author. Synthetic reference two. Journal of Tests, 2026.\n[3] D. Author. Synthetic reference three. Journal of Tests, 2026.\n[4] E. Author, F. Author and G. Author. Synthetic reference four. Journal of Tests, 2026.\nPrepared for internal benchmarking only - Page 3"
+  }
+]

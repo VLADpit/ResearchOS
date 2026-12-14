@@ -1,0 +1,220 @@
+[
+  {
+    "doc_id": "real-001",
+    "split": "real",
+    "title": "Flavopiridol restricts human adenovirus replication with functional involvement of CDK9, TP73/p73, and RPS9/RPS13",
+    "authors": [
+      "Zhang Z",
+      "Li C",
+      "Dong T",
+      "Shang L",
+      "Li J",
+      "Ma Y",
+      "Zhang Z"
+    ],
+    "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13856175/",
+    "license": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "license_verified": true,
+    "license_verified_by": "cline-agent (automated license check; human review pending)",
+    "license_verified_at": "2026-12-14",
+    "retrieval_date": "2026-12-14",
+    "pages_sha256": "948298569c0bc3ca33f094bb26e8aac929a422ea0f8b92f1fa5be4c6056ff26e"
+  },
+  {
+    "doc_id": "real-002",
+    "split": "real",
+    "title": "Histopathology of Appendiceal Specimens From Patients With Appendicitis and Concomitant COVID-19",
+    "authors": [
+      "Harshaw N",
+      "Filippone I",
+      "Alipour Z",
+      "Yang Z",
+      "Reichert J",
+      "LaRosa S",
+      "Moore K",
+      "Perea L"
+    ],
+    "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13863838/",
+    "license": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "license_verified": true,
+    "license_verified_by": "cline-agent (automated license check; human review pending)",
+    "license_verified_at": "2026-12-14",
+    "retrieval_date": "2026-12-14",
+    "pages_sha256": "27a50448090e498a7c03d3a5e7df3e7d175f7351bb65f9d4f5c30fd968ce8769"
+  },
+  {
+    "doc_id": "real-003",
+    "split": "real",
+    "title": "Graph-to-text counterfactual verification for interpretable emotion recognition in conversation",
+    "authors": [
+      "Liu J",
+      "Jin S",
+      "Deng Z",
+      "Zhang X",
+      "Xu Z"
+    ],
+    "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13824136/",
+    "license": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "license_verified": true,
+    "license_verified_by": "cline-agent (automated license check; human review pending)",
+    "license_verified_at": "2026-12-14",
+    "retrieval_date": "2026-12-14",
+    "pages_sha256": "fd3fa8b301693095da2564ca2a35c801e7527b3f09bff249bf01d857d7aea9c4"
+  },
+  {
+    "doc_id": "real-004",
+    "split": "real",
+    "title": "What health-related information does the EQ VAS capture? building on a self-rated health (SRH) model",
+    "authors": [
+      "Chuang L",
+      "Kind P",
+      "Kohlmann T",
+      "Feng Y"
+    ],
+    "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13845694/",
+    "license": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "license_verified": true,
+    "license_verified_by": "cline-agent (automated license check; human review pending)",
+    "license_verified_at": "2026-12-14",
+    "retrieval_date": "2026-12-14",
+    "pages_sha256": "370b5474e3bd5a3b6ad377204b33f75becb98751713a3e826b9fda426db30a7b"
+  },
+  {
+    "doc_id": "real-005",
+    "split": "real",
+    "title": "Validation of the Oxygen Desaturation Index for Diagnosing and Grading Obstructive Sleep Apnea in Children Using Same-Night Polysomnography",
+    "authors": [
+      "Abushahin A",
+      "Toma H",
+      "Al-Naimi A",
+      "Belavendra A",
+      "Abushahin M",
+      "Abu-Hasan M"
+    ],
+    "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13856579/",
+    "license": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "license_verified": true,
+    "license_verified_by": "cline-agent (automated license check; human review pending)",
+    "license_verified_at": "2026-12-14",
+    "retrieval_date": "2026-12-14",
+    "pages_sha256": "bdaf5a04b531e8991e04c9d73b1a2766b9924fa153ff5106b8a73107cc5891ee"
+  },
+  {
+    "doc_id": "real-006",
+    "split": "real",
+    "title": "Target recycling-mediated FEN1-Controlled CRISPR/Cas12a trans-cleavage for sensitive and accurate pulmonary hypertension MicroRNA analysis",
+    "authors": [
+      "Gui G",
+      "Yang H",
+      "Hu H"
+    ],
+    "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13856194/",
+    "license": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "license_verified": true,
+    "license_verified_by": "cline-agent (automated license check; human review pending)",
+    "license_verified_at": "2026-12-14",
+    "retrieval_date": "2026-12-14",
+    "pages_sha256": "93a0b9af80536755138a007e6162db5067ea6ee4954c5266e155cd7865593c74"
+  },
+  {
+    "doc_id": "real-007",
+    "split": "real",
+    "title": "Direct Aortic Arch Origin of the Left Vertebral Artery: A Case Report",
+    "authors": [
+      "Coffman-Rea K",
+      "Fuchs D",
+      "Negrin J",
+      "Samonds K"
+    ],
+    "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13826949/",
+    "license": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "license_verified": true,
+    "license_verified_by": "cline-agent (automated license check; human review pending)",
+    "license_verified_at": "2026-12-14",
+    "retrieval_date": "2026-12-14",
+    "pages_sha256": "d499f27b4f688fe84ffebfbd228cb2c0cbf09b49c1cd76e2eecd7ae594f989f7"
+  },
+  {
+    "doc_id": "real-008",
+    "split": "real",
+    "title": "Partitioned Memory Storage Inspired Few-Shot Class-Incremental Learning",
+    "authors": [
+      "Yin Y",
+      "Deng W",
+      "Zhang J",
+      "Cheng X",
+      "Zhang J"
+    ],
+    "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13512499/",
+    "license": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "license_verified": true,
+    "license_verified_by": "cline-agent (automated license check; human review pending)",
+    "license_verified_at": "2026-12-14",
+    "retrieval_date": "2026-12-14",
+    "pages_sha256": "c7a2b1405f8510eb209044370aa71540d4de5a5abf76de5984a56e73d64a3380"
+  },
+  {
+    "doc_id": "synth-001",
+    "split": "synthetic",
+    "title": "Synthetic stress case B1: nested numbered headings",
+    "authors": null,
+    "source_url": null,
+    "license": "project-internal",
+    "license_url": null,
+    "license_verified": true,
+    "license_verified_by": "cline-agent (automated license check; human review pending)",
+    "license_verified_at": "2026-12-14",
+    "retrieval_date": null,
+    "pages_sha256": "ed52ee3b814c70340942d99ab8ec6f3a1c5a29695ac695855a0e80528fd1495d"
+  },
+  {
+    "doc_id": "synth-002",
+    "split": "synthetic",
+    "title": "Synthetic stress case B2: running headers, footers and numbered references",
+    "authors": null,
+    "source_url": null,
+    "license": "project-internal",
+    "license_url": null,
+    "license_verified": true,
+    "license_verified_by": "cline-agent (automated license check; human review pending)",
+    "license_verified_at": "2026-12-14",
+    "retrieval_date": null,
+    "pages_sha256": "fc044ac60bdeaeb6545af3d4f30aec86905f2c7c66f7ad05c5003686c6c3b68f"
+  },
+  {
+    "doc_id": "synth-003",
+    "split": "synthetic",
+    "title": "Synthetic stress case B3: mixed English/Russian headings with Unicode",
+    "authors": null,
+    "source_url": null,
+    "license": "project-internal",
+    "license_url": null,
+    "license_verified": true,
+    "license_verified_by": "cline-agent (automated license check; human review pending)",
+    "license_verified_at": "2026-12-14",
+    "retrieval_date": null,
+    "pages_sha256": "49ebd4b4a8c68b4d4a33dea1724126d4da43228e2837d13453fc75a0561f0441"
+  },
+  {
+    "doc_id": "synth-004",
+    "split": "synthetic",
+    "title": "Synthetic stress case B4: document without headings and empty pages",
+    "authors": null,
+    "source_url": null,
+    "license": "project-internal",
+    "license_url": null,
+    "license_verified": true,
+    "license_verified_by": "cline-agent (automated license check; human review pending)",
+    "license_verified_at": "2026-12-14",
+    "retrieval_date": null,
+    "pages_sha256": "27a0227e119285d56d6c77715b048698d0a99fa81ebf1df46e0d2fb2bfb8d272"
+  }
+]

@@ -1,0 +1,14 @@
+[
+  {
+    "page_number": 1,
+    "text": "This document has no headings at all by design.\nIt is a stress case for documents without recognizable section structure.\nParagraphs are ordinary text lines separated by blank lines."
+  },
+  {
+    "page_number": 2,
+    "text": ""
+  },
+  {
+    "page_number": 3,
+    "text": "  \t "
+  }
+]

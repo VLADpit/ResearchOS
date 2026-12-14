@@ -1,0 +1,10 @@
+[
+  {
+    "page_number": 1,
+    "text": "Abstract / Аннотация\nThis document mixes English and Russian headings with Unicode content.\n1. Introduction / Введение\nТекст на русском языке: юникод, длинное тире — и символы 例子.\nMethods / Методы\nEmoji 😀 and combining é stay intact in the extracted text."
+  },
+  {
+    "page_number": 2,
+    "text": "Результаты — Results\nBoth languages appear in heading lines and body paragraphs.\nЗаключение / Conclusion\nUnicode handling is verified by corpus tests."
+  }
+]

@@ -1,0 +1,10 @@
+[
+  {
+    "page_number": 1,
+    "text": "1. Introduction\nThis synthetic stress document exercises deeply nested section numbering.\nEvery heading line is produced by a deterministic generator without any language model.\n2. Background\n2.1. Early approaches\nEarly approaches relied on handcrafted rule tables.\n2.2. Recent advances\nRecent advances use learned representations of document layout.\n2.3. Open problems\nOpen problems remain in deterministic reproducibility of generated corpora.\n3. Method\n3.1. Data\n3.1.1. Sources\nAll sources are synthetic and license-clean by construction.\n3.1.2. Cleaning\nCleaning removes duplicate lines and trailing whitespace.\n3.2. Model\nThe model is a fixed two-column lookup table."
+  },
+  {
+    "page_number": 2,
+    "text": "4. Experiments\n4.1. Setup\nExperiments compare three segmenter configurations on the same input.\n4.1.1. Metrics\nMetrics are exact string matching over heading spans.\n4.1.2. Repetitions\nEach configuration runs three times to verify determinism.\n4.2. Results\nResults are identical across all repetitions.\n5. Conclusion\nNested numbering scenarios are fully covered by this document."
+  }
+]
