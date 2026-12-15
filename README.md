@@ -4,11 +4,12 @@
 
 The project is developed as a **modular monolith** with clear boundaries between API, application services, data persistence, and external research providers.
 
-> **Current milestone:** Backend MVP (Task 06.8) — the end-to-end pipeline
+> **Current milestone:** Task 07.1 — Frontend Foundation & Research Workspace,
+> on top of the Backend MVP (Task 06.8) end-to-end pipeline
 > Paper Discovery → PDF Upload → Text Extraction → Structural Segmentation →
 > Translation Enqueue → Translation Worker → Translation API → Verified
-> Results is implemented and covered by end-to-end integration tests
-> (`tests/integration/`).
+> Results. The React workspace lives in `frontend/` (library, paper search,
+> paper detail with document pipeline and PDF upload).
 
 ---
 
@@ -582,6 +583,21 @@ ResearchOS/
 │       └── main.py
 ├── tests/
 │   └── integration/   (end-to-end MVP pipeline and worker lifecycle tests)
+├── frontend/
+│   ├── src/
+│   │   ├── api/       (API client + endpoint modules + client tests)
+│   │   ├── components/(Spinner, ErrorMessage, EmptyState, Pagination, StatusBadge)
+│   │   ├── features/  (papers/PaperCard, documents/DocumentPipelineCard, UploadPdfForm)
+│   │   ├── hooks/     (TanStack Query hooks: papers, documents, translations)
+│   │   ├── layouts/   (AppLayout with navigation)
+│   │   ├── lib/       (queryClient, formatting helpers)
+│   │   ├── pages/     (Library, Search, PaperDetail, NotFound + page tests)
+│   │   ├── styles/    (global.css design system)
+│   │   ├── test/      (setup, test utilities)
+│   │   └── types/     (API contract mirrors)
+│   ├── index.html
+│   ├── vite.config.ts (dev proxy /api -> backend)
+│   └── package.json
 ├── .env.example
 ├── .gitignore
 ├── .python-version
@@ -611,11 +627,23 @@ This tree describes the intended current layout. Update it when modules are adde
 | Database | PostgreSQL |
 | PDF parsing | pypdf |
 | Migrations | Alembic |
-| Testing | pytest |
-| Linting and formatting | Ruff |
-| Static typing | mypy |
+| Testing | pytest (backend), Vitest + Testing Library (frontend) |
+| Linting and formatting | Ruff (backend), ESLint (frontend) |
+| Static typing | mypy (backend), TypeScript strict (frontend) |
 | Containers | Docker, Docker Compose |
 | CI | GitHub Actions |
+
+### Frontend stack (Task 07.1)
+
+| Area | Technology |
+|---|---|
+| Language | TypeScript (strict) |
+| UI | React 19 + Vite 7 |
+| Routing | React Router 7 |
+| Server state | TanStack Query 5 |
+| Styling | Own minimal CSS design system (no component library) |
+| Testing | Vitest + Testing Library (jsdom, mocked fetch) |
+| Package manager | npm |
 
 Future technologies such as PyTorch, Transformers, Qdrant, LangGraph, and MLflow are not required for the current milestone.
 
@@ -718,6 +746,63 @@ docker compose down
 This stops containers without deleting persistent database volumes.
 
 Do not use `docker compose down -v` unless you explicitly intend to delete local database data.
+
+---
+
+## Frontend application (research workspace)
+
+The frontend is a React single-page application in `frontend/` that talks to
+the versioned REST API (`/api/v1`). It provides three pages:
+
+- **Research Library** (`/`) — the locally persisted paper collection with
+  pagination and links to paper details.
+- **Paper Search** (`/search`) — external discovery via
+  `POST /api/v1/papers/search`; results are persisted into the library by the
+  backend automatically.
+- **Paper Detail** (`/papers/{id}`) — paper metadata, attached documents with
+  processing pipeline states (extraction, structuring, translation run
+  progress) and PDF upload (`POST /api/v1/papers/{id}/documents`).
+
+No business logic is duplicated on the frontend: statuses, availability flags
+and error codes come exclusively from the backend. Missing backend states are
+reported as "not available yet", never simulated.
+
+### Run the frontend (development)
+
+Requires Node.js 20+ and the backend running on `http://localhost:8000`
+(see above). All commands run in Windows PowerShell from the repository root:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+The dev server starts at `http://localhost:5173` and proxies `/api` requests
+to the backend (configurable via `VITE_PROXY_TARGET`). To point the frontend
+at a different backend origin, create `frontend/.env` from
+`frontend/.env.example` and set `VITE_API_BASE_URL` (no secrets are ever
+stored in the frontend).
+
+### Frontend quality checks
+
+```powershell
+cd frontend
+npm run test        # Vitest unit tests (mocked fetch, no external API calls)
+npm run typecheck   # TypeScript strict typecheck
+npm run lint        # ESLint
+npm run build       # typecheck + production build
+```
+
+### Current frontend limitations
+
+- No authentication or user accounts (matches the backend scope).
+- No document reader, PDF viewer or side-by-side original/translation view —
+  planned follow-up tasks.
+- Translation segments and full extraction text are not displayed; only their
+  availability and run progress are shown.
+- The production bundle is not served by the backend yet; use `npm run
+  preview` or a static host behind the same origin as the API.
 
 ---
 

@@ -1,0 +1,114 @@
+/**
+ * Unified API client for the ResearchOS backend.
+ *
+ * The backend origin is never hardcoded: in development `VITE_API_BASE_URL`
+ * is empty and requests go through the Vite proxy to `/api/...` on the same
+ * origin; in production builds `VITE_API_BASE_URL` provides the origin.
+ * No credentials or secrets are stored on the frontend.
+ */
+
+export class ApiError extends Error {
+  /** HTTP status code, or `null` for network-level failures. */
+  readonly status: number | null;
+
+  constructor(status: number | null, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+function resolveBaseUrl(): string {
+  const raw = import.meta.env.VITE_API_BASE_URL;
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    return raw.trim().replace(/\/+$/, '');
+  }
+  return '';
+}
+
+const API_PREFIX = '/api/v1';
+
+/** Stable Russian messages for the backend status codes used by this API. */
+const STATUS_MESSAGES: Readonly<Record<number, string>> = {
+  404: 'Запрашиваемый ресурс не найден.',
+  409: 'Конфликт: такой ресурс уже существует.',
+  413: 'Файл превышает допустимый размер (50 МиБ).',
+  415: 'Файл не является PDF.',
+  422: 'Некорректные данные запроса.',
+  502: 'Внешний провайдер недоступен: запрос не выполнен.',
+  503: 'Сервис временно недоступен. Попробуйте позже.',
+};
+
+function extractDetail(body: unknown): string | null {
+  if (
+    typeof body === 'object' &&
+    body !== null &&
+    'detail' in body &&
+    typeof (body as { detail: unknown }).detail === 'string'
+  ) {
+    return (body as { detail: string }).detail;
+  }
+  return null;
+}
+
+function buildErrorMessage(status: number, detail: string | null): string {
+  const base = STATUS_MESSAGES[status] ?? `Ошибка запроса (HTTP ${status}).`;
+  return detail ? `${base} ${detail}` : base;
+}
+
+async function parseBody(response: Response): Promise<unknown> {
+  const contentType = response.headers.get('content-type') ?? '';
+  if (!contentType.includes('application/json')) {
+    return null;
+  }
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  /** JSON-serializable body; omit for multipart uploads. */
+  json?: unknown;
+  /** Pre-built body (e.g. FormData); mutually exclusive with `json`. */
+  body?: BodyInit;
+  signal?: AbortSignal;
+}
+
+/**
+ * Perform a request against the ResearchOS API and return the parsed JSON
+ * payload. Throws `ApiError` with a stable, user-safe message for HTTP and
+ * network failures. Never exposes stack traces or internal server details
+ * beyond the backend-provided `detail` string.
+ */
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { method = 'GET', json, body, signal } = options;
+
+  let response: Response;
+  try {
+    response = await fetch(`${resolveBaseUrl()}${API_PREFIX}${path}`, {
+      method,
+      headers: json !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: json !== undefined ? JSON.stringify(json) : body,
+      signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
+    throw new ApiError(null, 'Не удалось подключиться к серверу. Проверьте, что backend запущен.');
+  }
+
+  if (!response.ok) {
+    const parsed = await parseBody(response);
+    throw new ApiError(response.status, buildErrorMessage(response.status, extractDetail(parsed)));
+  }
+
+  // 204 and other empty responses parse to null.
+  if (response.status === 204) {
+    return null as T;
+  }
+  return (await response.json()) as T;
+}
