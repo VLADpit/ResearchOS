@@ -93,4 +93,18 @@ describe('apiRequest', () => {
 
     await expect(apiRequest('/papers')).rejects.toBe(abortError);
   });
+
+  it('targets the local backend origin inside the Tauri runtime', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse(200, { ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    const windowWithTauri = window as unknown as Record<string, unknown>;
+    windowWithTauri.__TAURI_INTERNALS__ = {};
+    try {
+      await apiRequest('/papers');
+      const calledUrl = fetchMock.mock.calls[0][0] as string;
+      expect(calledUrl).toMatch(/^http:\/\/127\.0\.0\.1:8000\/api\/v1\/papers$/);
+    } finally {
+      delete windowWithTauri.__TAURI_INTERNALS__;
+    }
+  });
 });

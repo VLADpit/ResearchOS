@@ -18,10 +18,27 @@ export class ApiError extends Error {
   }
 }
 
+function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+/**
+ * Default backend origin for packaged desktop builds: the backend runs as a
+ * separate local process at 127.0.0.1. The Vite dev proxy only exists in
+ * browser/dev-server mode, so the packaged app must use an absolute origin.
+ * Override it with `VITE_API_BASE_URL` at build time when needed.
+ */
+const TAURI_BACKEND_ORIGIN = 'http://127.0.0.1:8000';
+
 function resolveBaseUrl(): string {
   const raw = import.meta.env.VITE_API_BASE_URL;
   if (typeof raw === 'string' && raw.trim() !== '') {
     return raw.trim().replace(/\/+$/, '');
+  }
+  // Packaged desktop build: same-origin `/api` requests would target the
+  // tauri:// (or http://tauri.localhost) origin, which serves no backend.
+  if (isTauriRuntime()) {
+    return TAURI_BACKEND_ORIGIN;
   }
   return '';
 }

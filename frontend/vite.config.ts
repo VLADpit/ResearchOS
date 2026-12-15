@@ -12,6 +12,14 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     server: {
+      // Bind explicitly to IPv4 loopback: on some Windows setups `localhost`
+      // resolves to ::1 first, which breaks the Tauri devUrl and plain
+      // 127.0.0.1 probes. The browser reaches the app via localhost either
+      // way (IPv4 fallback).
+      host: '127.0.0.1',
+      // Tauri's devUrl expects the dev server on this exact port; failing
+      // fast is safer than silently binding a different one.
+      strictPort: true,
       proxy: {
         '/api': {
           target: proxyTarget,

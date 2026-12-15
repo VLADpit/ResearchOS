@@ -1,0 +1,28 @@
+[package]
+name = "researchos-desktop"
+version = "0.1.0"
+description = "ResearchOS desktop workspace"
+edition = "2021"
+
+# The lib target keeps the Tauri setup runnable on desktop only; no mobile
+# targets are configured for this project.
+[lib]
+name = "researchos_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[features]
+# This feature is used for production builds; it is enabled by `tauri build`.
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

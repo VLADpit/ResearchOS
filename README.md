@@ -597,7 +597,9 @@ ResearchOS/
 │   │   └── types/     (API contract mirrors)
 │   ├── index.html
 │   ├── vite.config.ts (dev proxy /api -> backend)
-│   └── package.json
+│   ├── package.json
+│   ├── README.md      (frontend + Tauri desktop documentation)
+│   └── src-tauri/     (Tauri 2 Windows desktop shell, capabilities, icons)
 ├── .env.example
 ├── .gitignore
 ├── .python-version
@@ -793,6 +795,28 @@ npm run typecheck   # TypeScript strict typecheck
 npm run lint        # ESLint
 npm run build       # typecheck + production build
 ```
+
+### Desktop mode (Tauri 2, Windows)
+
+The frontend also runs as a native Windows desktop application via the Tauri 2
+shell in `frontend/src-tauri/`. Full documentation (prerequisites, commands,
+CORS requirements, security configuration) lives in
+[`frontend/README.md`](frontend/README.md).
+
+Additional prerequisites: [Rust (rustup)](https://rustup.rs/) and Visual
+Studio Build Tools with the MSVC toolset; WebView2 Runtime is preinstalled on
+Windows 11.
+
+```powershell
+cd frontend
+npm run dev:desktop     # desktop development (same Vite dev server + native window)
+npm run build:desktop   # Windows desktop build (NSIS installer + exe)
+```
+
+Browser mode (`npm run dev`) does not require Rust or Tauri. Packaged desktop
+builds call the backend directly at `http://127.0.0.1:8000` (no Vite proxy),
+so the backend needs CORS for the `http://tauri.localhost` origin — tracked as
+a separate backend task.
 
 ### Current frontend limitations
 
