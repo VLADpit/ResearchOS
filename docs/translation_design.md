@@ -998,8 +998,8 @@ A direct structural clone of `DocumentProcessingWorker` over the new tables:
   provider_response_malformed, translation_incomplete}` and
   `attempts < max_attempts` — identical policy to the processing worker's
   `_maybe_reschedule`; non-retryable codes (`provider_configuration`,
-  `invalid_source_artifact`, `validation_permanent`) and exhausted budgets
-  stay `failed`;
+  `provider_client_permanent`, `invalid_source_artifact`,
+  `validation_permanent`) and exhausted budgets stay `failed`;
 - graceful shutdown with token-guarded claim release, aligned with the
   attempts budget: **below** `max_attempts` → release flips the run back to
   `pending` (token/lease cleared, interruption recorded via `error_code`), so
@@ -1015,7 +1015,8 @@ A direct structural clone of `DocumentProcessingWorker` over the new tables:
 | Code | Retryable (auto-reschedule while budget remains) | Meaning |
 |---|---|---|
 | `provider_configuration` | no | Missing/invalid provider settings or credentials at claim time |
-| `provider_transient` | yes | HTTP 429/5xx, timeout |
+| `provider_transient` | yes | HTTP 429/5xx, timeout, transport failure |
+| `provider_client_permanent` | no | Permanent HTTP 4xx other than 429: the provider rejects the request itself (bad parameters, auth, unknown model); retrying the same request cannot succeed |
 | `provider_response_malformed` | yes (bounded) | Unparseable provider output |
 | `validation_permanent` | no | Hard invariants still violated after per-segment retries |
 | `translation_incomplete` | yes | Expected-set gap after all reachable segments were processed |

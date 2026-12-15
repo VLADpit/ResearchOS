@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from researchos.documents.service import DocumentService
 from researchos.documents.storage.base import StorageAdapter
 from researchos.documents.structuring import HeuristicSegmenter, StructuringService
+from researchos.documents.translation.providers import OpenAICompatibleTranslationProvider
+from researchos.documents.translation.service import TranslationService
 from researchos.papers.service import PaperService
 from researchos.providers.base import PaperProvider
 
@@ -32,6 +34,8 @@ __all__ = [
     "get_session",
     "get_storage",
     "get_structuring_service",
+    "get_translation_enqueue_service",
+    "get_translation_service",
 ]
 
 
@@ -88,3 +92,35 @@ async def get_structuring_service(
     the provider and storage adapter, which own external resources).
     """
     yield StructuringService(session, HeuristicSegmenter())
+
+
+def get_translation_service(
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> TranslationService:
+    """Build a read-only :class:`TranslationService` bound to the request session.
+
+    Used by the translation retrieval routes (run listing/status, segment
+    retrieval): those operations never call a provider, so the service is
+    built without one and works even when no translation provider is
+    configured.
+    """
+    return TranslationService(session)
+
+
+async def get_translation_enqueue_service(
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> AsyncIterator[TranslationService]:
+    """Build a :class:`TranslationService` with a configured provider for enqueue.
+
+    The provider is constructed from the current settings and closed after the
+    request: enqueue only snapshots the provider generation identity (§8.2.1)
+    and never performs a provider HTTP call inside the request — the worker
+    owns all provider traffic. Missing or invalid provider configuration
+    raises ``ProviderConfigurationError`` at construction (mapped to HTTP 503
+    by the centralized exception handlers), never a silent fallback.
+    """
+    provider = OpenAICompatibleTranslationProvider()
+    try:
+        yield TranslationService(session, provider)
+    finally:
+        await provider.aclose()

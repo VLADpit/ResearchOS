@@ -32,6 +32,14 @@ from researchos.documents.structuring.exceptions import (
     InvalidExtractionPagesError,
     StructuringRunError,
 )
+from researchos.documents.translation.exceptions import (
+    InvalidGlossaryError,
+    InvalidSourceArtifactError,
+    InvalidTranslationRequestError,
+    ProviderConfigurationError,
+    SourceArtifactNotFoundError,
+    TranslationRunNotFoundError,
+)
 from researchos.papers.service import ServiceValidationError
 from researchos.providers.openalex import (
     ProviderAuthError,
@@ -57,6 +65,14 @@ _STORAGE_UNAVAILABLE_DETAIL = "Document storage is currently unavailable."
 _EXTRACTION_RESULT_NOT_FOUND_DETAIL = "Extraction result not found."
 _INVALID_EXTRACTION_PAGES_DETAIL = "Stored extraction pages are invalid."
 _STRUCTURING_FAILED_DETAIL = "Document structuring failed."
+_SOURCE_ARTIFACT_NOT_FOUND_DETAIL = "Structured extraction not found for this document."
+_TRANSLATION_RUN_NOT_FOUND_DETAIL = "Translation run not found."
+_INVALID_SOURCE_ARTIFACT_DETAIL = "Stored structured artifact is invalid."
+_INVALID_GLOSSARY_DETAIL = "Invalid glossary entries."
+_INVALID_TRANSLATION_REQUEST_DETAIL = "Invalid translation request."
+_TRANSLATION_PROVIDER_UNAVAILABLE_DETAIL = (
+    "Translation provider is not configured or currently unavailable."
+)
 
 
 def _log_domain_error(source: str, exc: BaseException) -> None:
@@ -253,6 +269,94 @@ async def handle_structuring_run_error(
     )
 
 
+async def handle_source_artifact_not_found_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`SourceArtifactNotFoundError` to HTTP 404.
+
+    A missing or foreign artifact (and a missing document in the same chain)
+    is reported identically so ownership never leaks.
+    """
+    _log_domain_error("Source artifact not found error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": _SOURCE_ARTIFACT_NOT_FOUND_DETAIL},
+    )
+
+
+async def handle_translation_run_not_found_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`TranslationRunNotFoundError` to HTTP 404."""
+    _log_domain_error("Translation run not found error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": _TRANSLATION_RUN_NOT_FOUND_DETAIL},
+    )
+
+
+async def handle_invalid_source_artifact_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`InvalidSourceArtifactError` to HTTP 422.
+
+    An undeserializable stored artifact is a content problem, not an
+    availability problem; the message stays generic because artifact payloads
+    are untrusted.
+    """
+    _log_domain_error("Invalid source artifact error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": _INVALID_SOURCE_ARTIFACT_DETAIL},
+    )
+
+
+async def handle_invalid_glossary_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`InvalidGlossaryError` to HTTP 422 (conflicting glossary
+    duplicates, §6.1)."""
+    _log_domain_error("Invalid glossary error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": _INVALID_GLOSSARY_DETAIL},
+    )
+
+
+async def handle_invalid_translation_request_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`InvalidTranslationRequestError` to HTTP 422."""
+    _log_domain_error("Invalid translation request error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": _INVALID_TRANSLATION_REQUEST_DETAIL},
+    )
+
+
+async def handle_translation_provider_configuration_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`ProviderConfigurationError` to HTTP 503.
+
+    Missing or invalid translation provider settings are an availability
+    problem, not a user input problem; the original exception (which never
+    embeds credentials or endpoints) is logged server-side instead of being
+    exposed.
+    """
+    _log_domain_error("Translation provider configuration error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": _TRANSLATION_PROVIDER_UNAVAILABLE_DETAIL},
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register all domain exception handlers on the application."""
     app.add_exception_handler(ServiceValidationError, handle_service_validation_error)
@@ -273,3 +377,13 @@ def register_exception_handlers(app: FastAPI) -> None:
     )
     app.add_exception_handler(InvalidExtractionPagesError, handle_invalid_extraction_pages_error)
     app.add_exception_handler(StructuringRunError, handle_structuring_run_error)
+    app.add_exception_handler(SourceArtifactNotFoundError, handle_source_artifact_not_found_error)
+    app.add_exception_handler(TranslationRunNotFoundError, handle_translation_run_not_found_error)
+    app.add_exception_handler(InvalidSourceArtifactError, handle_invalid_source_artifact_error)
+    app.add_exception_handler(InvalidGlossaryError, handle_invalid_glossary_error)
+    app.add_exception_handler(
+        InvalidTranslationRequestError, handle_invalid_translation_request_error
+    )
+    app.add_exception_handler(
+        ProviderConfigurationError, handle_translation_provider_configuration_error
+    )

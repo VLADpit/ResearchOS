@@ -13,6 +13,9 @@ from .documents.extraction import PypdfExtractor
 from .documents.processing.worker import DocumentProcessingWorker
 from .documents.router import documents_router, papers_documents_router
 from .documents.storage import LocalStorageAdapter
+from .documents.translation import TranslationWorker
+from .documents.translation.providers import resolve_provider
+from .documents.translation.router import translation_router
 from .health.router import router as health_router
 from .papers.router import router as papers_router
 from .providers.openalex import OpenAlexProvider
@@ -45,6 +48,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         await worker.start()
         app.state.processing_worker = worker
+    # Optional persistent translation worker: exactly one sequential loop
+    # per application instance, started only when explicitly enabled and
+    # always stopped before the engine is disposed.
+    translation_worker: TranslationWorker | None = None
+    if settings.translation_worker_enabled:
+        translation_worker = TranslationWorker(
+            session_factory=async_session_maker,
+            provider_factory=resolve_provider,
+            poll_interval_seconds=settings.translation_worker_poll_interval_seconds,
+            lease_duration_seconds=settings.translation_worker_lease_duration_seconds,
+            heartbeat_interval_seconds=settings.translation_worker_heartbeat_interval_seconds,
+            max_attempts=settings.translation_worker_max_attempts,
+            drain_timeout_seconds=settings.translation_worker_drain_timeout_seconds,
+        )
+        await translation_worker.start()
+        app.state.translation_worker = translation_worker
     try:
         await init_db()
         yield
@@ -55,9 +74,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 await worker.stop()
         finally:
             try:
-                await provider.aclose()
+                if translation_worker is not None:
+                    await translation_worker.stop()
             finally:
-                await dispose_db()
+                try:
+                    await provider.aclose()
+                finally:
+                    await dispose_db()
 
 
 def create_app() -> FastAPI:
@@ -77,6 +100,7 @@ def create_app() -> FastAPI:
     api_v1.include_router(papers_router, prefix="/papers", tags=["papers"])
     api_v1.include_router(papers_documents_router, prefix="/papers", tags=["documents"])
     api_v1.include_router(documents_router, prefix="/documents", tags=["documents"])
+    api_v1.include_router(translation_router, prefix="/documents", tags=["translation"])
     app.include_router(api_v1)
 
     # Health endpoints stay outside API versioning by design.

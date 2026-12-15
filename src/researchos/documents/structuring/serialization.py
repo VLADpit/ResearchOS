@@ -139,6 +139,18 @@ def _section_to_json(section: SectionDTO) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def source_span_to_json(span: SourceSpan) -> dict[str, Any]:
+    """Render one provenance span into its public four-key JSON form.
+
+    Public single-span renderer for consumers outside this package (the
+    translation layer persists paragraph spans verbatim per
+    ``docs/translation_design.md`` §4.4); the JSON shape is exactly the
+    contract already used inside the paragraph payloads of
+    :func:`structured_document_to_json`.
+    """
+    return _span_to_json(span)
+
+
 def structured_document_from_json(
     payload: Mapping[str, Any],
     warnings: Sequence[Mapping[str, Any]],

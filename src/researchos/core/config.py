@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -38,12 +38,53 @@ class Settings(BaseSettings):
     # worker stops polling before it is cancelled (its lease is then released
     # immediately instead of waiting for expiry).
     worker_drain_timeout_seconds: float = Field(default=30.0, gt=0)
+    # Translation provider (Task 06.3): remote OpenAI-compatible chat
+    # completions endpoint. Base URL and model are required for the provider
+    # to work; the API key is optional because local OpenAI-compatible
+    # servers may not require authentication. These are runtime-only values
+    # (design contract §8.2.1): never persisted, never logged, never part of
+    # any hash.
+    translation_provider_base_url: str | None = None
+    translation_provider_api_key: str | None = None
+    translation_provider_model: str | None = None
+    translation_provider_timeout_seconds: float = Field(default=60.0, gt=0)
+    # Translation worker (Task 06.6): persistent PostgreSQL-backed worker
+    # processing translation runs sequentially. Disabled by default with the
+    # same default-off posture as WORKER_ENABLED.
+    translation_worker_enabled: bool = False
+    # Seconds between worker polling passes over the ``pending`` queue (also
+    # the bounded backoff between automatic retry attempts).
+    translation_worker_poll_interval_seconds: float = Field(default=5.0, gt=0)
+    # Lifetime of a claimed run's lease; renewed by the heartbeat.
+    translation_worker_lease_duration_seconds: float = Field(default=60.0, gt=0)
+    # Lease renewal interval; must be smaller than the lease duration so a
+    # single slow heartbeat cannot turn into an unwanted recovery.
+    translation_worker_heartbeat_interval_seconds: float = Field(default=20.0, gt=0)
+    # Maximum automatic attempts per run (claim-based retries).
+    translation_worker_max_attempts: int = Field(default=3, ge=1)
+    # Graceful shutdown: seconds an active attempt may keep running after the
+    # worker stops polling before it is cancelled (its claim is then released
+    # immediately instead of waiting for lease expiry).
+    translation_worker_drain_timeout_seconds: float = Field(default=30.0, gt=0)
 
     model_config = {
         "env_file": ".env",
         "env_file_encoding": "utf-8",
         "extra": "ignore",
     }
+
+    @model_validator(mode="after")
+    def _validate_translation_worker_intervals(self) -> "Settings":
+        """The heartbeat must renew the lease well before it expires (§11.4.2)."""
+        if (
+            self.translation_worker_heartbeat_interval_seconds
+            >= self.translation_worker_lease_duration_seconds
+        ):
+            raise ValueError(
+                "TRANSLATION_WORKER_HEARTBEAT_INTERVAL_SECONDS must be smaller "
+                "than TRANSLATION_WORKER_LEASE_DURATION_SECONDS"
+            )
+        return self
 
 
 @lru_cache

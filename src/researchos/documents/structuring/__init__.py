@@ -41,6 +41,7 @@ from .provenance import check_document_provenance, check_span_invariant
 from .serialization import (
     SCHEMA_VERSION,
     compute_input_sha256,
+    source_span_to_json,
     structured_document_from_json,
     structured_document_to_json,
     structuring_warnings_to_json,
@@ -79,6 +80,7 @@ __all__ = [
     "check_document_provenance",
     "check_span_invariant",
     "compute_input_sha256",
+    "source_span_to_json",
     "structured_document_from_json",
     "structured_document_to_json",
     "structuring_warnings_to_json",

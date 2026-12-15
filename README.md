@@ -107,21 +107,29 @@ Implemented (`src/researchos/documents/structuring/`):
 - Idempotent `POST .../structure` endpoint plus list/latest/by-id retrieval
   endpoints (see Document API table below).
 
-### Planned: EN→RU Translation Engine (not implemented)
+### EN→RU Translation Engine (implemented: persistence, service, worker, API)
 
-Design target only — no code exists yet. See `docs/architecture.md` §7,
-`docs/api_design.md` §11–12, `docs/database_design.md` and
-`docs/development_roadmap.md` §5 for the planned design:
+Contract: `docs/translation_design.md`. The module lives entirely in
+`documents/translation/`:
 
-- Module boundary: `documents/translation/`.
-- Input: one concrete `StructuredExtraction` artifact.
-- `TranslationProvider` abstraction; EN→RU first pair; model and provider
-  replaceable, no LLM SDK hardcoded.
-- Section context (heading + label), glossary support.
-- Preserved: structure, formulas, numbers, references, provenance.
-- Immutable original text and previous translations (versioned runs).
-- Persistence: `TranslationRun` + `TranslatedSegment` tables (planned).
-- Separate PostgreSQL-backed worker; completeness/integrity verification.
+- Persistence: `TranslationRun` + `TranslatedSegment` tables
+  (migration `0006_create_translation_tables`), append-only immutable
+  segments, race-safe enqueue dedupe via a partial unique index.
+- `TranslationProvider` abstraction with an OpenAI-compatible HTTP provider
+  (`httpx`, no vendor SDK); model/provider/base URL come from
+  `TRANSLATION_PROVIDER_*` settings and are never persisted (secrets stay
+  runtime-only).
+- `TranslationService` (phased enqueue/segment processing) and a separate
+  PostgreSQL-backed `TranslationWorker`
+  (`TRANSLATION_WORKER_ENABLED`, default disabled) with claim/lease/retry,
+  resume-from-first-missing-segment and a completeness/integrity gate.
+- REST API (see Document API table above): `POST .../translate` returns 202
+  for a new run and 200 for a reused identical active run; run history, run
+  status and paginated segments never expose processing tokens, leases, raw
+  error text or provider secrets.
+- Per-segment validation preserves structure, formulas, numbers, citation
+  markers and provenance offsets; glossary snapshots are request-level and
+  frozen with the run.
 
 This is the only sanctioned LLM-backed feature; LangChain/LangGraph, Qdrant,
 and microservices remain out of scope.
@@ -257,6 +265,10 @@ Implemented endpoints (versioned under `/api/v1`):
 | | `GET` | `/api/v1/documents/{document_id}/structured-extractions` | Paginated list of stored structuring artifacts (summaries, newest first) |
 | | `GET` | `/api/v1/documents/{document_id}/structured-extractions/latest` | Latest structuring artifact or `{"available": false}` |
 | | `GET` | `/api/v1/documents/{document_id}/structured-extractions/{structured_extraction_id}` | One specific structuring artifact with its full payload |
+| | `POST` | `/api/v1/documents/{document_id}/structured-extractions/{extraction_id}/translate` | Enqueue an EN→RU translation run (202 new / 200 reused active run) |
+| | `GET` | `/api/v1/documents/{document_id}/structured-extractions/{extraction_id}/translations` | Translation run history for one artifact (newest first) |
+| | `GET` | `/api/v1/documents/{document_id}/translations/{run_id}` | One translation run status with progress and safe error info |
+| | `GET` | `/api/v1/documents/{document_id}/translations/{run_id}/segments` | Paginated translated segments in deterministic total order |
 #### `POST /api/v1/papers/{paper_id}/documents`
 
 Accepts `multipart/form-data` with a single `file` field:
