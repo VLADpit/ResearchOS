@@ -50,6 +50,18 @@ export interface PaperSearchRequest {
 
 export type DocumentStatus = 'uploaded' | 'pending' | 'processing' | 'completed' | 'failed';
 
+/** Pipeline stage reported by the backend worker (complements `status`). */
+export type DocumentProcessingStage =
+  | 'queued'
+  | 'downloading'
+  | 'extracting'
+  | 'structuring'
+  | 'completed'
+  | 'failed';
+
+/** How the document file was attached to the paper. */
+export type DocumentOrigin = 'manual_upload' | 'open_access';
+
 export interface DocumentRecord {
   id: number;
   paper_id: number;
@@ -58,6 +70,13 @@ export interface DocumentRecord {
   file_size_bytes: number;
   sha256_checksum: string;
   status: DocumentStatus;
+  /** Current pipeline stage; null only for rows predating stage tracking. */
+  processing_stage: DocumentProcessingStage | null;
+  /** Start of the current stage (safe elapsed display, no fake ETAs). */
+  stage_started_at: string | null;
+  origin: DocumentOrigin;
+  /** Public OA source URL (query stripped); null for manual uploads. */
+  source_url: string | null;
   attempts: number;
   error_code: string | null;
   created_at: string;
@@ -123,6 +142,58 @@ export interface LatestStructuredExtractionResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Open Access acquisition
+// ---------------------------------------------------------------------------
+
+export interface OACandidate {
+  url: string;
+  source_type: 'best_oa_location' | 'location' | string;
+  landing_page_url: string | null;
+  is_oa: boolean | null;
+}
+
+export interface OADiscoveryResponse {
+  available: boolean;
+  candidates: OACandidate[];
+  closed_only: boolean;
+  reason: 'no_locations' | 'locations_without_pdf' | null;
+}
+
+// ---------------------------------------------------------------------------
+// Reader / structuring payload (typed view of `structured_data` JSON)
+// ---------------------------------------------------------------------------
+
+export interface SourceSpanJson {
+  page_number: number;
+  start_offset: number;
+  end_offset: number;
+  raw_text: string;
+}
+
+export interface StructuredParagraphJson {
+  index: number;
+  text: string;
+  spans: SourceSpanJson[];
+}
+
+export interface StructuredSectionJson {
+  section_id: string;
+  heading: string | null;
+  heading_level: number | null;
+  heading_span: SourceSpanJson | null;
+  classification: { label: string; method: string; evidence: string };
+  paragraphs: StructuredParagraphJson[];
+}
+
+export interface StructuredDocumentJson {
+  schema_version: number;
+  structurer_name: string;
+  structurer_version: string;
+  page_count: number;
+  sections: StructuredSectionJson[];
+}
+
+// ---------------------------------------------------------------------------
 // Translation
 // ---------------------------------------------------------------------------
 
@@ -148,6 +219,57 @@ export interface TranslationRun {
 export interface TranslationRunListResponse {
   items: TranslationRun[];
   total: number;
+}
+
+/** Response envelope of POST .../translate (202 created / 200 reused). */
+export interface TranslateResponse {
+  run: TranslationRun;
+  created: boolean;
+}
+
+export type SegmentKind = 'heading' | 'paragraph';
+
+export interface SegmentSourceSpan {
+  page_number: number;
+  start_offset: number;
+  end_offset: number;
+  raw_text: string;
+}
+
+export interface TranslationWarning {
+  code: string;
+  message: string;
+  paragraph_id: string | null;
+}
+
+export interface PreservationFlags {
+  numbers_preserved: boolean;
+  citations_preserved: boolean;
+  formulas_preserved: boolean;
+  unicode_preserved: boolean;
+}
+
+/** One immutable translated segment; identity = (section_id, kind, index). */
+export interface TranslatedSegment {
+  id: number;
+  paragraph_id: string;
+  section_position: number;
+  paragraph_index: number;
+  kind: SegmentKind;
+  section_id: string;
+  source_text: string;
+  source_spans: SegmentSourceSpan[];
+  translated_text: string;
+  preservation_flags: PreservationFlags;
+  warnings: TranslationWarning[];
+  created_at: string;
+}
+
+export interface TranslatedSegmentListResponse {
+  items: TranslatedSegment[];
+  total: number;
+  page: number;
+  per_page: number;
 }
 
 // ---------------------------------------------------------------------------

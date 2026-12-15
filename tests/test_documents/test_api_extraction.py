@@ -81,6 +81,10 @@ def _document(**overrides: Any) -> Document:
         "error_message": None,
         "processing_token": "internal-token",
         "lease_expires_at": datetime(2026, 1, 1, tzinfo=UTC),
+        "processing_stage": "completed",
+        "stage_started_at": datetime(2026, 1, 1, tzinfo=UTC),
+        "origin": "manual_upload",
+        "source_url": None,
         "created_at": datetime(2026, 1, 1, tzinfo=UTC),
         "updated_at": datetime(2026, 1, 2, tzinfo=UTC),
     }

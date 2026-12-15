@@ -32,6 +32,11 @@ class ProcessingErrorCode(StrEnum):
     #: A processing attempt was abandoned: its lease expired after the retry
     #: budget was exhausted, or the worker was interrupted during shutdown.
     PROCESSING_INTERRUPTED = "processing_interrupted"
+    #: The automatic structuring stage failed over an already-extracted
+    #: document. The successful extraction artifact stays persisted; only the
+    #: structuring outcome is lost. The heuristic segmentation is
+    #: deterministic, so this code is deliberately not retryable.
+    STRUCTURING_FAILED = "structuring_failed"
 
 
 class DocumentProcessingError(Exception):

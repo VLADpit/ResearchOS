@@ -4,6 +4,7 @@ import { ErrorMessage } from '../components/ErrorMessage';
 import { Spinner } from '../components/Spinner';
 import { DocumentPipelineCard } from '../features/documents/DocumentPipelineCard';
 import { UploadPdfForm } from '../features/documents/UploadPdfForm';
+import { OaAcquisitionPanel } from '../features/openaccess/OaAcquisitionPanel';
 import { formatAuthors, paperSourceLabel } from '../features/papers/paperFormat';
 import { usePaper } from '../hooks/usePapers';
 import { usePaperDocuments } from '../hooks/useDocuments';
@@ -106,6 +107,10 @@ export function PaperDetailPage() {
         <header className="documents-section__header">
           <h2>Документы</h2>
         </header>
+        <OaAcquisitionPanel
+          paperId={paperId}
+          hasDocuments={(documents.data?.items.length ?? 0) > 0}
+        />
         <UploadPdfForm paperId={paperId} />
 
         {documents.isPending ? <Spinner label="Загрузка документов…" /> : null}

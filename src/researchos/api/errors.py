@@ -19,7 +19,14 @@ import math
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
+from researchos.documents.openaccess.exceptions import (
+    OADownloadError,
+    OAUrlNotAllowedError,
+    UnsafeUrlError,
+)
 from researchos.documents.service import (
+    DocumentNotFoundError,
+    DocumentNotReprocessableError,
     DuplicateDocumentError,
     FileTooLargeError,
     InvalidDocumentError,
@@ -72,6 +79,15 @@ _INVALID_GLOSSARY_DETAIL = "Invalid glossary entries."
 _INVALID_TRANSLATION_REQUEST_DETAIL = "Invalid translation request."
 _TRANSLATION_PROVIDER_UNAVAILABLE_DETAIL = (
     "Translation provider is not configured or currently unavailable."
+)
+_OA_URL_NOT_ALLOWED_DETAIL = (
+    "The requested URL is not a discovered Open Access location of this paper."
+)
+_OA_UNSAFE_URL_DETAIL = "The requested URL was rejected by the safety policy."
+_OA_DOWNLOAD_FAILED_DETAIL = "Open Access PDF source could not be downloaded."
+_DOCUMENT_NOT_FOUND_DETAIL = "Document not found."
+_DOCUMENT_NOT_REPROCESSABLE_DETAIL = (
+    "Document cannot be reprocessed: only failed documents can be requeued."
 )
 
 
@@ -357,6 +373,77 @@ async def handle_translation_provider_configuration_error(
     )
 
 
+def handle_oa_url_not_allowed_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`OAUrlNotAllowedError` to HTTP 422.
+
+    An arbitrary client-provided URL that is not a discovered Open Access
+    location is a rejected input, never a server problem.
+    """
+    _log_domain_error("OA URL not allowed error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": _OA_URL_NOT_ALLOWED_DETAIL},
+    )
+
+
+def handle_oa_unsafe_url_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`UnsafeUrlError` to HTTP 400.
+
+    The safety validator rejected the URL (scheme, credentials or resolved
+    IP policy); the concrete reason is logged server-side, never exposed.
+    """
+    _log_domain_error("OA unsafe URL error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        content={"detail": _OA_UNSAFE_URL_DETAIL},
+    )
+
+
+def handle_oa_download_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`OADownloadError` to HTTP 502.
+
+    Remote-source failures are upstream problems, not client input problems.
+    """
+    _log_domain_error("OA download error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        content={"detail": _OA_DOWNLOAD_FAILED_DETAIL},
+    )
+
+
+def handle_document_not_found_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map the documents-domain :class:`DocumentNotFoundError` to HTTP 404."""
+    _log_domain_error("Document not found error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": _DOCUMENT_NOT_FOUND_DETAIL},
+    )
+
+
+def handle_document_not_reprocessable_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`DocumentNotReprocessableError` to HTTP 409."""
+    _log_domain_error("Document not reprocessable error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": _DOCUMENT_NOT_REPROCESSABLE_DETAIL},
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register all domain exception handlers on the application."""
     app.add_exception_handler(ServiceValidationError, handle_service_validation_error)
@@ -386,4 +473,11 @@ def register_exception_handlers(app: FastAPI) -> None:
     )
     app.add_exception_handler(
         ProviderConfigurationError, handle_translation_provider_configuration_error
+    )
+    app.add_exception_handler(OAUrlNotAllowedError, handle_oa_url_not_allowed_error)
+    app.add_exception_handler(UnsafeUrlError, handle_oa_unsafe_url_error)
+    app.add_exception_handler(OADownloadError, handle_oa_download_error)
+    app.add_exception_handler(DocumentNotFoundError, handle_document_not_found_error)
+    app.add_exception_handler(
+        DocumentNotReprocessableError, handle_document_not_reprocessable_error
     )

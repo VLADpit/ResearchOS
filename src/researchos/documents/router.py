@@ -27,7 +27,11 @@ from researchos.documents.schemas import (
     StructuredExtractionSummaryResponse,
     StructureExtractionResponse,
 )
-from researchos.documents.service import DocumentService
+from researchos.documents.service import (
+    DocumentNotFoundError,
+    DocumentNotReprocessableError,
+    DocumentService,
+)
 from researchos.documents.structuring.service import StructuringService
 from researchos.papers.service import PaperService
 
@@ -35,6 +39,10 @@ from researchos.papers.service import PaperService
 papers_documents_router = APIRouter()
 # Standalone document routes mounted under /documents.
 documents_router = APIRouter()
+
+_REPROCESS_CONFLICT_DETAIL = (
+    "Document cannot be reprocessed: only failed documents can be requeued."
+)
 
 
 async def _ensure_paper(paper_service: PaperService, paper_id: int) -> None:
@@ -104,6 +112,36 @@ async def list_documents(
         page=page,
         per_page=per_page,
     )
+
+
+@documents_router.post(
+    "/{document_id}/reprocess",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def reprocess_document(
+    document_id: int,
+    document_service: DocumentService = Depends(get_document_service),  # noqa: B008
+) -> DocumentResponse:
+    """Requeue a failed document for user-initiated reprocessing.
+
+    One atomic ``failed`` -> ``pending`` transition guarded by the document
+    status and the absence of an ownership token: 404 when the document does
+    not exist, 409 when it is not an unowned failed document (already queued,
+    in flight or completed). Previous extraction/structuring artifacts are
+    never destroyed; the worker appends new ones on the next attempt.
+    """
+    try:
+        document = await document_service.reprocess(document_id)
+    except DocumentNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Document not found."
+        ) from exc
+    except DocumentNotReprocessableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=_REPROCESS_CONFLICT_DETAIL
+        ) from exc
+    return DocumentResponse.model_validate(document)
 
 
 @documents_router.get("/{document_id}", response_model=DocumentResponse)

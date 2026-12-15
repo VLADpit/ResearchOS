@@ -30,7 +30,12 @@ from typing import BinaryIO, cast
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from researchos.documents.models import Document, DocumentStatus, ExtractionResult
+from researchos.documents.models import (
+    Document,
+    DocumentOrigin,
+    DocumentStatus,
+    ExtractionResult,
+)
 from researchos.documents.repository import DocumentRepository, ExtractionResultRepository
 from researchos.documents.storage.base import StorageAdapter, build_storage_key
 from researchos.papers.models import Paper
@@ -76,6 +81,19 @@ class PaperNotFoundError(DocumentServiceError):
     """
 
 
+class DocumentNotFoundError(DocumentServiceError):
+    """Raised when reprocessing references a document that does not exist."""
+
+
+class DocumentNotReprocessableError(DocumentServiceError):
+    """Raised when a document cannot be requeued for manual reprocessing.
+
+    Only unowned ``failed`` documents can be requeued; anything else (an
+    already-pending, in-flight or successfully completed document) is
+    rejected so reprocessing stays explicit and race-free.
+    """
+
+
 class DocumentService:
     """Coordinates upload validation, storage and :class:`DocumentRepository`.
 
@@ -97,6 +115,8 @@ class DocumentService:
         original_filename: str,
         mime_type: str | None,
         content: BinaryIO,
+        origin: DocumentOrigin | str = DocumentOrigin.MANUAL_UPLOAD,
+        source_url: str | None = None,
     ) -> Document:
         """Validate, store and persist an uploaded PDF for one paper.
 
@@ -104,7 +124,9 @@ class DocumentService:
         persisted MIME value is always ``application/pdf`` because the file
         content itself is signature-validated. The original filename is
         sanitized for metadata only and never influences the physical
-        storage path.
+        storage path. ``origin``/``source_url`` record safe provenance
+        metadata (manual upload vs Open Access fetch); a ``source_url`` is
+        only meaningful for the ``open_access`` origin.
 
         Returns:
             The persisted Document with ``pending`` status.
@@ -140,6 +162,8 @@ class DocumentService:
                 file_size_bytes=file_size,
                 sha256_checksum=checksum,
                 storage_key=storage_key,
+                origin=origin,
+                source_url=source_url,
             )
             if not inserted:
                 raise DuplicateDocumentError(
@@ -268,3 +292,29 @@ class DocumentService:
         never returned through the wrong document id.
         """
         return await self._extractions.get_by_id_and_document_id(document_id, extraction_id)
+
+    async def reprocess(self, document_id: int) -> Document:
+        """Requeue a failed document for user-initiated reprocessing.
+
+        One short write transaction performs the atomic ``failed`` ->
+        ``pending`` transition (guarded by status and the absence of an
+        ownership token), so a concurrent worker claim or a double reprocess
+        request loses the race instead of duplicating work. The attempt
+        budget and the previous error fields are preserved for visibility.
+
+        Raises:
+            DocumentNotFoundError: no document with *document_id* exists.
+            DocumentNotReprocessableError: the document is not an unowned
+                ``failed`` document (already queued, in flight, completed or
+                owned by an active attempt).
+        """
+        async with self._session.begin():
+            document = await self._repository.get_by_id(document_id)
+            if document is None:
+                raise DocumentNotFoundError(f"document {document_id} does not exist")
+            requeued = await self._repository.requeue_failed_document(document_id)
+            if requeued is None:
+                raise DocumentNotReprocessableError(
+                    f"document {document_id} cannot be reprocessed from status {document.status!r}"
+                )
+        return requeued

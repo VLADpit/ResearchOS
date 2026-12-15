@@ -35,9 +35,13 @@ function resolveBaseUrl(): string {
   if (typeof raw === 'string' && raw.trim() !== '') {
     return raw.trim().replace(/\/+$/, '');
   }
-  // Packaged desktop build: same-origin `/api` requests would target the
-  // tauri:// (or http://tauri.localhost) origin, which serves no backend.
-  if (isTauriRuntime()) {
+  // Packaged desktop build: the WebView origin is tauri:// (or
+  // http://tauri.localhost), where same-origin `/api` requests would target
+  // a static asset host with no backend, so an absolute origin is required.
+  // In Tauri *dev* the window loads the Vite dev server origin, so
+  // same-origin `/api` goes through the Vite dev proxy just like in a
+  // browser; bypassing the proxy there would needlessly require CORS.
+  if (isTauriRuntime() && !import.meta.env.DEV) {
     return TAURI_BACKEND_ORIGIN;
   }
   return '';

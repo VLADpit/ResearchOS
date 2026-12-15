@@ -1,28 +1,40 @@
+import { Link } from 'react-router-dom';
 import { Spinner } from '../../components/Spinner';
 import { ErrorMessage } from '../../components/ErrorMessage';
 import { StatusBadge } from '../../components/StatusBadge';
 import {
   useLatestExtraction,
   useLatestStructuredExtraction,
+  useReprocessDocument,
   useTranslationRuns,
 } from '../../hooks/useDocuments';
 import { formatDateTime, formatFileSize } from '../../lib/format';
 import type { DocumentRecord } from '../../types/api';
+import { STAGE_LABELS, effectiveStage, errorCodeLabel, stageProgress } from './stages';
 
 interface DocumentPipelineCardProps {
   document: DocumentRecord;
 }
 
 /**
- * Per-document processing pipeline card: document status plus the latest
- * extraction, structuring and translation states reported by the backend.
- * No state is simulated: when an API reports no data, the UI says so.
+ * Per-document processing pipeline card: honest stage progress driven by the
+ * backend ``processing_stage``, per-step artifact states, user-friendly error
+ * codes, reprocessing after recoverable failures and a reader link once the
+ * structured text is ready. No state is simulated: when an API reports no
+ * data, the UI says so.
  */
 export function DocumentPipelineCard({ document: doc }: DocumentPipelineCardProps) {
   const extraction = useLatestExtraction(doc.id, doc.status);
   const structured = useLatestStructuredExtraction(doc.id, doc.status);
   const artifactId = structured.data?.available ? structured.data.extraction?.id ?? null : null;
   const runs = useTranslationRuns(doc.id, artifactId);
+  const reprocess = useReprocessDocument(doc.paper_id);
+
+  const stage = effectiveStage(doc);
+  const progress = stageProgress(doc);
+  const queued = doc.status === 'pending' || doc.status === 'uploaded';
+  const readerReady = doc.status === 'completed' && structured.data?.available === true;
+  const errorText = doc.status === 'failed' ? errorCodeLabel(doc.error_code) : null;
 
   return (
     <article className="document-card">
@@ -33,14 +45,64 @@ export function DocumentPipelineCard({ document: doc }: DocumentPipelineCardProp
           </h4>
           <p className="document-card__meta">
             {formatFileSize(doc.file_size_bytes)} · загружен {formatDateTime(doc.created_at)}
+            {doc.origin === 'open_access' ? ' · Open Access PDF' : ''}
+            {doc.source_url ? (
+              <>
+                {' · источник: '}
+                <span title={doc.source_url}>{doc.source_url}</span>
+              </>
+            ) : null}
           </p>
         </div>
         <StatusBadge status={doc.status} />
       </div>
 
-      {doc.status === 'failed' && doc.error_code ? (
-        <p className="document-card__error">Код ошибки: {doc.error_code}</p>
+      {queued ? (
+        <p className="document-card__stage document-card__stage--queued" role="status">
+          Ожидает в очереди обработки
+        </p>
       ) : null}
+      {doc.status === 'processing' && stage ? (
+        <p className="document-card__stage" role="status">
+          Текущий этап: {STAGE_LABELS[stage]}
+          {doc.stage_started_at ? ` · с ${formatDateTime(doc.stage_started_at)}` : ''}
+        </p>
+      ) : null}
+      {stage === 'completed' ? (
+        <p className="document-card__stage document-card__stage--done">
+          Этапы завершены: {progress.completedStages}/{progress.totalStages} · обновлено{' '}
+          {formatDateTime(doc.updated_at)}
+        </p>
+      ) : null}
+
+      {errorText ? (
+        <p className="document-card__error" role="alert">
+          {errorText}
+          {doc.attempts > 1 ? ` (попыток: ${doc.attempts})` : ''}
+        </p>
+      ) : null}
+
+      <div className="document-card__actions">
+        {doc.status === 'failed' ? (
+          <button
+            type="button"
+            className="btn btn--secondary btn--small"
+            disabled={reprocess.isPending}
+            onClick={() => reprocess.mutate(doc.id)}
+          >
+            {reprocess.isPending ? 'Повторный запуск…' : 'Повторить обработку'}
+          </button>
+        ) : null}
+        {reprocess.isError ? <ErrorMessage error={reprocess.error} /> : null}
+        {readerReady ? (
+          <Link
+            to={`/papers/${doc.paper_id}/documents/${doc.id}/reader`}
+            className="btn btn--primary btn--small"
+          >
+            Открыть читалку
+          </Link>
+        ) : null}
+      </div>
 
       <div className="document-card__pipeline">
         <section className="pipeline-step" aria-label="Извлечение текста">
@@ -103,7 +165,7 @@ export function DocumentPipelineCard({ document: doc }: DocumentPipelineCardProp
               </span>
               {runs.data.items[0].error_code ? (
                 <span className="translation-run__error">
-                  Код ошибки: {runs.data.items[0].error_code}
+                  {errorCodeLabel(runs.data.items[0].error_code)}
                 </span>
               ) : null}
             </div>

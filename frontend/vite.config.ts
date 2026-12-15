@@ -7,7 +7,7 @@ import react from '@vitejs/plugin-react';
 // development an empty value falls back to the same-origin `/api` proxy.
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  const proxyTarget = env.VITE_PROXY_TARGET ?? 'http://localhost:8000';
+  const proxyTarget = env.VITE_PROXY_TARGET ?? 'http://127.0.0.1:8000';
 
   return {
     plugins: [react()],
@@ -25,6 +25,14 @@ export default defineConfig(({ mode }) => {
           target: proxyTarget,
           changeOrigin: true,
         },
+      },
+      watch: {
+        // Do not watch Rust build artifacts. `src-tauri/target` holds Cargo
+        // outputs that are constantly written and file-locked on Windows
+        // during Tauri compilation; watching them crashes Vite with
+        // `EBUSY: resource busy or locked`. `src-tauri/gen` holds Tauri
+        // generated assets and needs no hot reload either.
+        ignored: ['**/src-tauri/target/**', '**/src-tauri/gen/**'],
       },
     },
     test: {

@@ -44,7 +44,7 @@ from researchos.documents.structuring.exceptions import (
     StructuringRunError,
 )
 from researchos.documents.structuring.repository import StructuredExtractionRepository
-from researchos.documents.structuring.service import StructuringService, _pages_from_extraction
+from researchos.documents.structuring.service import StructuringService, pages_from_extraction
 from researchos.papers.models import Paper
 
 IMRAD_TEXT = """Introduction
@@ -169,11 +169,11 @@ class TestSourcePageParsing:
 
     def test_valid_rows_convert_to_source_pages(self) -> None:
         extraction = _extraction_with_pages(_page_rows("alpha", "beta"))
-        pages = _pages_from_extraction(extraction)
+        pages = pages_from_extraction(extraction)
         assert pages == [SourcePageDTO(page_number=1, text="alpha"), SourcePageDTO(2, "beta")]
 
     def test_empty_rows_yield_empty_page_list(self) -> None:
-        assert _pages_from_extraction(_extraction_with_pages([])) == []
+        assert pages_from_extraction(_extraction_with_pages([])) == []
 
     @pytest.mark.parametrize(
         "rows",
@@ -189,12 +189,12 @@ class TestSourcePageParsing:
     )
     def test_invalid_rows_rejected(self, rows: list[object]) -> None:
         with pytest.raises(InvalidExtractionPagesError):
-            _pages_from_extraction(_extraction_with_pages(rows))
+            pages_from_extraction(_extraction_with_pages(rows))
 
     def test_error_message_never_echoes_offending_values(self) -> None:
         rows = [{"page_number": "SECRET-PAGE", "text": "SECRET-TEXT"}]
         with pytest.raises(InvalidExtractionPagesError) as excinfo:
-            _pages_from_extraction(_extraction_with_pages(rows))
+            pages_from_extraction(_extraction_with_pages(rows))
         message = str(excinfo.value)
         assert "SECRET-PAGE" not in message
         assert "SECRET-TEXT" not in message

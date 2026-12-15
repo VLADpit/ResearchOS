@@ -18,7 +18,13 @@ from sqlalchemy import case, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from researchos.documents.models import Document, DocumentStatus, ExtractionResult
+from researchos.documents.models import (
+    Document,
+    DocumentOrigin,
+    DocumentProcessingStage,
+    DocumentStatus,
+    ExtractionResult,
+)
 from researchos.documents.storage.base import validate_checksum
 
 _MAX_PER_PAGE = 100
@@ -43,11 +49,16 @@ class DocumentRepository:
         file_size_bytes: int,
         sha256_checksum: str,
         storage_key: str,
+        origin: DocumentOrigin | str = DocumentOrigin.MANUAL_UPLOAD,
+        source_url: str | None = None,
     ) -> tuple[Document, bool]:
         """Insert a document, atomically reporting whether it was inserted.
 
         The checksum is normalized to lowercase (same validation as the
-        storage layer) before insertion.
+        storage layer) before insertion. ``origin`` records how the file was
+        attached (manual upload vs Open Access fetch) and ``source_url`` the
+        safe public provenance URL of an Open Access document (``None`` for
+        manual uploads).
 
         A single ``INSERT ... ON CONFLICT (uq_documents_paper_sha256) DO
         NOTHING ... RETURNING`` implements first-write-wins deduplication
@@ -71,6 +82,8 @@ class DocumentRepository:
             "file_size_bytes": file_size_bytes,
             "sha256_checksum": normalized,
             "storage_key": storage_key,
+            "origin": DocumentOrigin(origin).value,
+            "source_url": source_url,
         }
         insert_stmt = (
             pg_insert(Document)
@@ -277,20 +290,57 @@ class DocumentRepository:
         )
         return result.scalar_one_or_none()
 
-    async def complete_processing(self, document_id: int, token: str) -> Document | None:
+    async def set_processing_stage(
+        self,
+        document_id: int,
+        token: str,
+        stage: DocumentProcessingStage | str,
+        started_at: datetime,
+    ) -> Document | None:
+        """Advance the pipeline stage of the token-owning attempt.
+
+        Guarded by ``id`` + ``processing_token`` exactly like
+        :meth:`complete_processing`: a stale attempt whose ownership was
+        replaced matches zero rows and returns ``None``, so its caller can
+        roll back its transaction. Only real stage transitions are persisted;
+        ``stage_started_at`` is written with every transition. Does not
+        commit.
+        """
+        try:
+            normalized_stage = DocumentProcessingStage(stage).value
+        except ValueError as exc:
+            raise ValueError(f"unsupported document processing stage: {stage!r}") from exc
+        result = await self._session.execute(
+            update(Document)
+            .where(Document.id == document_id, Document.processing_token == token)
+            .values(processing_stage=normalized_stage, stage_started_at=started_at)
+            .returning(Document)
+        )
+        return result.scalar_one_or_none()
+
+    async def complete_processing(
+        self,
+        document_id: int,
+        token: str,
+        *,
+        stage: DocumentProcessingStage | str = DocumentProcessingStage.COMPLETED,
+    ) -> Document | None:
         """Persist the successful outcome of the token-owning attempt.
 
         Updates the row only while it still carries *token*: a stale attempt
         (its ownership stolen or replaced) matches zero rows and returns
         ``None``, so its caller can roll back the whole transaction. On
         success the token is cleared (ownership released), the status becomes
-        ``completed`` and stale error fields are removed. Does not commit.
+        ``completed``, the pipeline stage advances to *stage* (``completed``
+        by default) and stale error fields are removed. Does not commit.
         """
+        normalized_stage = DocumentProcessingStage(stage).value
         result = await self._session.execute(
             update(Document)
             .where(Document.id == document_id, Document.processing_token == token)
             .values(
                 status=DocumentStatus.COMPLETED.value,
+                processing_stage=normalized_stage,
                 processing_token=None,
                 lease_expires_at=None,
                 error_code=None,
@@ -311,15 +361,16 @@ class DocumentRepository:
 
         Guarded by *token* like :meth:`complete_processing`: an attempt whose
         ownership was replaced leaves the document untouched and returns
-        ``None``. On success the status becomes ``failed``, the token is
-        cleared (ownership released) and the safe error fields are written.
-        Does not commit.
+        ``None``. On success the status becomes ``failed``, the pipeline stage
+        advances to ``failed``, the token is cleared (ownership released) and
+        the safe error fields are written. Does not commit.
         """
         result = await self._session.execute(
             update(Document)
             .where(Document.id == document_id, Document.processing_token == token)
             .values(
                 status=DocumentStatus.FAILED.value,
+                processing_stage=DocumentProcessingStage.FAILED.value,
                 processing_token=None,
                 lease_expires_at=None,
                 error_code=error_code,
@@ -334,17 +385,23 @@ class DocumentRepository:
         document_id: int,
         token: str,
         lease_expires_at: datetime,
+        *,
+        stage: DocumentProcessingStage | str = DocumentProcessingStage.EXTRACTING,
+        stage_started_at: datetime | None = None,
     ) -> Document | None:
         """Atomically claim a ``pending`` document for a worker attempt.
 
         ``UPDATE ... SET status='processing', processing_token=:token,
-        attempts=attempts+1, lease_expires_at=:lease WHERE id=:id AND
-        status='pending' AND processing_token IS NULL RETURNING ...``: the
-        claim succeeds for exactly one concurrent caller (the loser's UPDATE
-        re-evaluates the predicate under READ COMMITTED and matches zero
-        rows), and ``attempts`` is incremented exactly once per successful
-        claim. Does not commit.
+        attempts=attempts+1, lease_expires_at=:lease,
+        processing_stage=:stage, stage_started_at=:stage_started_at WHERE
+        id=:id AND status='pending' AND processing_token IS NULL RETURNING
+        ...``: the claim succeeds for exactly one concurrent caller (the
+        loser's UPDATE re-evaluates the predicate under READ COMMITTED and
+        matches zero rows), and ``attempts`` is incremented exactly once per
+        successful claim. The claimed row enters *stage* (``extracting`` by
+        default) in the same atomic transition. Does not commit.
         """
+        normalized_stage = DocumentProcessingStage(stage).value
         result = await self._session.execute(
             update(Document)
             .where(
@@ -357,6 +414,8 @@ class DocumentRepository:
                 processing_token=token,
                 lease_expires_at=lease_expires_at,
                 attempts=Document.attempts + 1,
+                processing_stage=normalized_stage,
+                stage_started_at=stage_started_at,
             )
             .returning(Document)
         )
@@ -419,6 +478,10 @@ class DocumentRepository:
                     (below_budget, DocumentStatus.PENDING.value),
                     else_=DocumentStatus.FAILED.value,
                 ),
+                processing_stage=case(
+                    (below_budget, DocumentProcessingStage.QUEUED.value),
+                    else_=DocumentProcessingStage.FAILED.value,
+                ),
                 processing_token=None,
                 lease_expires_at=None,
                 error_code=case(
@@ -464,6 +527,10 @@ class DocumentRepository:
                     (below_budget, DocumentStatus.PENDING.value),
                     else_=DocumentStatus.FAILED.value,
                 ),
+                processing_stage=case(
+                    (below_budget, DocumentProcessingStage.QUEUED.value),
+                    else_=DocumentProcessingStage.FAILED.value,
+                ),
                 processing_token=None,
                 lease_expires_at=None,
                 error_code=case(
@@ -505,7 +572,36 @@ class DocumentRepository:
                 Document.attempts < max_attempts,
                 Document.processing_token.is_(None),
             )
-            .values(status=DocumentStatus.PENDING.value)
+            .values(
+                status=DocumentStatus.PENDING.value,
+                processing_stage=DocumentProcessingStage.QUEUED.value,
+            )
+            .returning(Document)
+        )
+        return result.scalar_one_or_none()
+
+    async def requeue_failed_document(self, document_id: int) -> Document | None:
+        """Manually requeue a failed document for user-initiated reprocessing.
+
+        Guarded by ``status='failed'`` + ``processing_token IS NULL``: only an
+        unowned failed document can be requeued, and the transition to
+        ``pending`` (stage ``queued``) is atomic — a concurrent worker claim
+        or a second reprocess request matches zero rows and returns ``None``.
+        The attempt budget and the previous error fields are preserved so the
+        last failure stays visible while the document waits in the queue.
+        Does not commit.
+        """
+        result = await self._session.execute(
+            update(Document)
+            .where(
+                Document.id == document_id,
+                Document.status == DocumentStatus.FAILED.value,
+                Document.processing_token.is_(None),
+            )
+            .values(
+                status=DocumentStatus.PENDING.value,
+                processing_stage=DocumentProcessingStage.QUEUED.value,
+            )
             .returning(Document)
         )
         return result.scalar_one_or_none()

@@ -11,6 +11,7 @@ function jsonResponse(status: number, body: unknown): Response {
 describe('apiRequest', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it('returns parsed JSON for a successful GET', async () => {
@@ -94,15 +95,36 @@ describe('apiRequest', () => {
     await expect(apiRequest('/papers')).rejects.toBe(abortError);
   });
 
-  it('targets the local backend origin inside the Tauri runtime', async () => {
+  it('targets the local backend origin inside a packaged Tauri build', async () => {
     const fetchMock = vi.fn().mockImplementation(async () => jsonResponse(200, { ok: true }));
     vi.stubGlobal('fetch', fetchMock);
+    // Packaged builds run with DEV=false; only then the Tauri runtime uses
+    // the absolute backend origin because same-origin /api has no backend.
+    vi.stubEnv('DEV', false);
     const windowWithTauri = window as unknown as Record<string, unknown>;
     windowWithTauri.__TAURI_INTERNALS__ = {};
     try {
       await apiRequest('/papers');
       const calledUrl = fetchMock.mock.calls[0][0] as string;
       expect(calledUrl).toMatch(/^http:\/\/127\.0\.0\.1:8000\/api\/v1\/papers$/);
+    } finally {
+      delete windowWithTauri.__TAURI_INTERNALS__;
+    }
+  });
+
+  it('routes API calls through the same-origin path inside Tauri dev mode', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse(200, { ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    // `tauri dev` loads the window from the Vite dev server, so the Tauri
+    // runtime must keep using the same-origin /api path and let the Vite
+    // dev proxy forward requests to the backend.
+    vi.stubEnv('DEV', true);
+    const windowWithTauri = window as unknown as Record<string, unknown>;
+    windowWithTauri.__TAURI_INTERNALS__ = {};
+    try {
+      await apiRequest('/papers');
+      const calledUrl = fetchMock.mock.calls[0][0] as string;
+      expect(calledUrl).toMatch(/^\/api\/v1\/papers$/);
     } finally {
       delete windowWithTauri.__TAURI_INTERNALS__;
     }

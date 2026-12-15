@@ -76,15 +76,17 @@ The API client (`src/api/client.ts`) resolves the backend origin in this
 order:
 
 1. `VITE_API_BASE_URL` (see `.env.example`) — absolute backend origin.
-2. Tauri runtime without an override — `http://127.0.0.1:8000` (the local
-   backend; the Vite proxy does not exist in packaged builds).
-3. Browser/dev-server mode — same-origin `/api/...`, served through the Vite
-   dev proxy (`VITE_PROXY_TARGET`, default `http://localhost:8000`).
+2. Packaged Tauri build without an override — `http://127.0.0.1:8000` (the
+   local backend; the Vite proxy does not exist in packaged builds).
+3. Browser mode and Tauri **dev** (`tauri dev`, where the window loads the
+   Vite dev server) — same-origin `/api/...`, served through the Vite dev
+   proxy (`VITE_PROXY_TARGET`, default `http://127.0.0.1:8000`).
 
 ### CORS requirement for packaged desktop builds
 
-In **desktop development** the window loads `http://localhost:5173` and API
-calls go through the Vite proxy — no CORS is involved.
+In **desktop development** the window loads `http://127.0.0.1:5173` (the Vite
+dev server binds to IPv4 loopback explicitly, matching `devUrl`) and API calls
+go through the Vite proxy — no CORS is involved.
 
 In **packaged desktop builds** the WebView origin is `http://tauri.localhost`
 and requests hit the backend directly. The backend must then allow that

@@ -43,8 +43,46 @@ class DocumentStatus(StrEnum):
     FAILED = "failed"
 
 
-# Literal list rendered into the documents.status CHECK constraint.
+class DocumentProcessingStage(StrEnum):
+    """Fine-grained pipeline stages reported by the processing worker.
+
+    ``status`` describes ownership/lifecycle; ``processing_stage`` describes
+    *what the pipeline is currently doing*, so clients can show an honest
+    stage label instead of a single opaque ``processing`` state. Only
+    confirmed stage transitions are persisted; the worker never writes
+    intermediate percentages for operations without measurable progress.
+
+    ``DOWNLOADING`` is part of the stage vocabulary for future automatic
+    acquisition paths, but the current Open Access download runs
+    synchronously inside the upload request (before the Document row
+    exists), so the worker never emits it today.
+    """
+
+    QUEUED = "queued"
+    DOWNLOADING = "downloading"
+    EXTRACTING = "extracting"
+    STRUCTURING = "structuring"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class DocumentOrigin(StrEnum):
+    """How a document was attached to its paper.
+
+    ``MANUAL_UPLOAD`` is the default for user-uploaded files; ``OPEN_ACCESS``
+    marks documents fetched from an Open Access PDF location discovered in
+    the stored provider metadata. Only safe, provenance-level information is
+    persisted (never internal storage paths).
+    """
+
+    MANUAL_UPLOAD = "manual_upload"
+    OPEN_ACCESS = "open_access"
+
+
+# Literal lists rendered into the documents.status and
+# documents.processing_stage CHECK constraints.
 _STATUS_IN_LIST = ", ".join(f"'{member.value}'" for member in DocumentStatus)
+_STAGE_IN_LIST = ", ".join(f"'{member.value}'" for member in DocumentProcessingStage)
 
 
 class Document(Base):
@@ -91,6 +129,26 @@ class Document(Base):
     lease_expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Current pipeline stage of the latest processing attempt (Task 07.2).
+    # ``NULL`` means no stage was ever recorded (documents created before
+    # the stage columns existed). Written only on real stage transitions.
+    processing_stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Start timestamp of the current ``processing_stage``; lets clients show
+    # how long the current stage has been running without fabricated ETAs.
+    stage_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Provenance of the attached file: manual upload vs Open Access fetch.
+    origin: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=DocumentOrigin.MANUAL_UPLOAD.value,
+        server_default=DocumentOrigin.MANUAL_UPLOAD.value,
+    )
+    # Public source URL of an Open Access PDF (query/fragment stripped by the
+    # acquisition service so tokens can never be persisted). Never exposed
+    # for manual uploads. Untrusted data: display only, never fetched again.
+    source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -106,6 +164,10 @@ class Document(Base):
         CheckConstraint("file_size_bytes > 0", name="ck_documents_file_size_positive"),
         CheckConstraint("attempts >= 0", name="ck_documents_attempts_nonnegative"),
         CheckConstraint(f"status IN ({_STATUS_IN_LIST})", name="ck_documents_status_supported"),
+        CheckConstraint(
+            f"processing_stage IS NULL OR processing_stage IN ({_STAGE_IN_LIST})",
+            name="ck_documents_processing_stage_supported",
+        ),
     )
 
 

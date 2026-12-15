@@ -50,7 +50,9 @@ failure attached as context.
 """
 
 import asyncio
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any, NoReturn
 from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,7 +65,11 @@ from researchos.documents.extraction import (
     PdfExtractor,
     PdfReadError,
 )
-from researchos.documents.models import DocumentStatus, ExtractionResult
+from researchos.documents.models import (
+    DocumentProcessingStage,
+    DocumentStatus,
+    ExtractionResult,
+)
 from researchos.documents.repository import DocumentRepository, ExtractionResultRepository
 from researchos.documents.storage import (
     ChecksumMismatchError,
@@ -71,6 +77,14 @@ from researchos.documents.storage import (
     StorageAdapter,
     StorageError,
 )
+from researchos.documents.structuring import DocumentStructurer
+from researchos.documents.structuring.repository import StructuredExtractionRepository
+from researchos.documents.structuring.serialization import (
+    compute_input_sha256,
+    structured_document_to_json,
+    structuring_warnings_to_json,
+)
+from researchos.documents.structuring.service import pages_from_extraction
 
 from .exceptions import (
     DocumentNotFoundError,
@@ -113,6 +127,18 @@ def _classify_failure(exc: BaseException) -> tuple[ProcessingErrorCode, str]:
     return ProcessingErrorCode.EXTRACTION_UNEXPECTED, "Unexpected extraction failure."
 
 
+@dataclass(frozen=True, slots=True)
+class _StructuredArtifact:
+    """Typed keyword arguments for one structuring artifact insert."""
+
+    source_extraction_id: int
+    structurer_name: str
+    structurer_version: str
+    input_sha256: str
+    structured_data: dict[str, Any]
+    warnings: list[dict[str, Any]]
+
+
 def _build_extraction_result(document_id: int, dto: ExtractedDocumentDTO) -> ExtractionResult:
     """Convert an extraction DTO into a persistence-ready ORM row.
 
@@ -141,20 +167,42 @@ def _build_extraction_result(document_id: int, dto: ExtractedDocumentDTO) -> Ext
 
 
 class DocumentProcessingService:
-    """Coordinates storage read, extraction and result persistence for one run.
+    """Coordinates storage read, extraction, optional structuring and persistence.
 
     Dependencies (session, storage adapter, extractor) are injected; the
     service owns transaction boundaries and never commits partial state.
+
+    When a :class:`~researchos.documents.structuring.base.DocumentStructurer`
+    is injected (the worker does), every successful extraction is followed by
+    an automatic structuring stage over the freshly persisted extraction:
+
+    - extraction failure → failed state (unchanged semantics);
+    - one short transaction persists the ExtractionResult **and** advances
+      ``processing_stage`` to ``structuring`` (token-guarded);
+    - structuring runs in a worker thread (no open transaction);
+    - structuring failure records the ``structuring_failed`` code while the
+      successful extraction artifact stays persisted;
+    - one short transaction inserts the StructuredExtraction artifact and
+      completes the document (both token-guarded, rolled back together).
+
+    Without a structurer the legacy single-phase behavior is preserved:
+    extraction insert and ``completed`` transition commit atomically.
     """
 
     def __init__(
-        self, session: AsyncSession, storage: StorageAdapter, extractor: PdfExtractor
+        self,
+        session: AsyncSession,
+        storage: StorageAdapter,
+        extractor: PdfExtractor,
+        structurer: DocumentStructurer | None = None,
     ) -> None:
         self._session = session
         self._storage = storage
         self._extractor = extractor
+        self._structurer = structurer
         self._documents = DocumentRepository(session)
         self._results = ExtractionResultRepository(session)
+        self._structured = StructuredExtractionRepository(session)
 
     async def process_document(
         self, document_id: int, *, processing_token: str | None = None
@@ -199,17 +247,91 @@ class DocumentProcessingService:
             await self._handle_failure(document_id, token, exc)
 
         result = _build_extraction_result(document_id, dto)
+        if self._structurer is None:
+            async with self._session.begin():
+                await self._results.add(result)
+                completed = await self._documents.complete_processing(document_id, token)
+                if completed is None:
+                    # Stale attempt: ownership was stolen or replaced during
+                    # extraction, so the token guard matches zero rows and both
+                    # writes roll back together.
+                    raise DocumentStateConflictError(
+                        f"document {document_id} ownership was lost during processing"
+                    )
+            return result
+
+        # Staged flow (worker): persist the extraction and advance the stage
+        # to structuring in one token-guarded transaction.
         async with self._session.begin():
             await self._results.add(result)
+            advanced = await self._documents.set_processing_stage(
+                document_id,
+                token,
+                DocumentProcessingStage.STRUCTURING,
+                datetime.now(timezone.utc),
+            )
+            if advanced is None:
+                raise DocumentStateConflictError(
+                    f"document {document_id} ownership was lost during processing"
+                )
+
+        structured = await self._run_structuring_stage(document_id, token, result)
+
+        async with self._session.begin():
+            await self._structured.create(
+                source_extraction_id=structured.source_extraction_id,
+                structurer_name=structured.structurer_name,
+                structurer_version=structured.structurer_version,
+                input_sha256=structured.input_sha256,
+                structured_data=structured.structured_data,
+                warnings=structured.warnings,
+            )
             completed = await self._documents.complete_processing(document_id, token)
             if completed is None:
-                # Stale attempt: ownership was stolen or replaced during
-                # extraction, so the token guard matches zero rows and both
-                # writes roll back together.
                 raise DocumentStateConflictError(
                     f"document {document_id} ownership was lost during processing"
                 )
         return result
+
+    async def _run_structuring_stage(
+        self, document_id: int, token: str, result: ExtractionResult
+    ) -> _StructuredArtifact:
+        """Run the automatic structuring stage over one fresh extraction.
+
+        Segmentation and serialization are CPU-bound and synchronous, so they
+        run in a worker thread exactly like the extractor; no database
+        transaction is open while they execute. Any failure is recorded as a
+        ``structuring_failed`` document failure (the already-persisted
+        extraction artifact is preserved) and raised as
+        :class:`ExtractionFailedError`.
+
+        Returns the keyword arguments for
+        :meth:`StructuredExtractionRepository.create` (deduplicated by the
+        repository against earlier identical runs).
+        """
+        structurer = self._structurer
+        if structurer is None:  # pragma: no cover - guarded by the caller
+            raise RuntimeError("structuring stage requires an injected structurer")
+        try:
+            pages = pages_from_extraction(result)
+            input_sha256 = compute_input_sha256(pages)
+            dto = await asyncio.to_thread(structurer.structure, pages)
+            return _StructuredArtifact(
+                source_extraction_id=result.id,
+                structurer_name=dto.structurer_name,
+                structurer_version=dto.structurer_version,
+                input_sha256=input_sha256,
+                structured_data=structured_document_to_json(dto),
+                warnings=structuring_warnings_to_json(dto.warnings),
+            )
+        except Exception as exc:
+            await self._record_failure(
+                document_id,
+                token,
+                ProcessingErrorCode.STRUCTURING_FAILED,
+                "Document structuring failed.",
+                cause=exc,
+            )
 
     def _read_and_extract(self, checksum: str) -> ExtractedDocumentDTO:
         """Open the stored object and extract its content; runs in a thread.
@@ -278,7 +400,20 @@ class DocumentProcessingService:
             return document.sha256_checksum
 
     async def _handle_failure(self, document_id: int, token: str, exc: Exception) -> None:
-        """Record a storage/extraction failure and raise the service error.
+        """Record a storage/extraction failure and raise the service error."""
+        code, message = _classify_failure(exc)
+        await self._record_failure(document_id, token, code, message, cause=exc)
+
+    async def _record_failure(
+        self,
+        document_id: int,
+        token: str,
+        code: ProcessingErrorCode,
+        message: str,
+        *,
+        cause: Exception,
+    ) -> NoReturn:
+        """Record a failure on the Document and raise :class:`ExtractionFailedError`.
 
         The failure state is written in its own short transaction guarded by
         the ownership token: an attempt whose ownership was replaced leaves
@@ -287,7 +422,6 @@ class DocumentProcessingService:
         the original error still propagates with the recording failure
         attached as implicit exception context.
         """
-        code, message = _classify_failure(exc)
         try:
             async with self._session.begin():
                 updated = await self._documents.fail_processing(
@@ -302,13 +436,13 @@ class DocumentProcessingService:
             # original processing error propagates, and this recording failure
             # stays attached as its implicit ``__context__`` because the raise
             # happens while the recording exception is being handled.
-            raise ExtractionFailedError(str(code), message) from exc
+            raise ExtractionFailedError(str(code), message) from cause
         if updated is None:
             # The token guard matched zero rows: ownership was stolen,
-            # recovered (lease expiry) or replaced during extraction. A stale
+            # recovered (lease expiry) or replaced during processing. A stale
             # attempt must not persist a failed outcome either, so the run is
             # reported as an ownership conflict instead.
             raise DocumentStateConflictError(
                 f"document {document_id} ownership was lost during processing"
             )
-        raise ExtractionFailedError(str(code), message) from exc
+        raise ExtractionFailedError(str(code), message) from cause

@@ -2,9 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fetchLatestExtraction,
   fetchLatestStructuredExtraction,
+  fetchOpenAccessDocument,
   fetchPaperDocuments,
+  reprocessDocument,
   uploadPaperDocument,
 } from '../api/documents';
+import { fetchOpenAccessCandidates } from '../api/openaccess';
 import { fetchTranslationRuns } from '../api/translations';
 import type { DocumentRecord } from '../types/api';
 
@@ -14,6 +17,7 @@ export const documentKeys = {
   latestStructured: (documentId: number) => ['documents', 'structured', documentId] as const,
   translationRuns: (documentId: number, artifactId: number) =>
     ['documents', 'translations', documentId, artifactId] as const,
+  openAccess: (paperId: number) => ['open-access', 'paper', paperId] as const,
 };
 
 const POLL_INTERVAL_MS = 5_000;
@@ -102,6 +106,41 @@ export function useUploadDocument(paperId: number) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (file: File) => uploadPaperDocument(paperId, file),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: documentKeys.byPaper(paperId) });
+    },
+  });
+}
+
+/** Requeue a failed document; refreshes lists so polling resumes. */
+export function useReprocessDocument(paperId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (documentId: number) => reprocessDocument(documentId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: documentKeys.byPaper(paperId) });
+    },
+  });
+}
+
+/**
+ * Open Access PDF discovery for one paper. Disabled by default: the search
+ * only runs on the explicit "Найти PDF" user action via ``refetch()``, so no
+ * acquisition-related request fires on page open.
+ */
+export function useOpenAccessDiscovery(paperId: number) {
+  return useQuery({
+    queryKey: documentKeys.openAccess(paperId),
+    queryFn: ({ signal }) => fetchOpenAccessCandidates(paperId, signal),
+    enabled: false,
+  });
+}
+
+/** Fetch a discovered OA PDF; refreshes the document list on success. */
+export function useFetchOpenAccessDocument(paperId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (url: string) => fetchOpenAccessDocument(paperId, url),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: documentKeys.byPaper(paperId) });
     },

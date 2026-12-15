@@ -60,8 +60,11 @@ from .serialization import (
 )
 
 
-def _pages_from_extraction(extraction: ExtractionResult) -> list[SourcePageDTO]:
+def pages_from_extraction(extraction: ExtractionResult) -> list[SourcePageDTO]:
     """Convert stored ``ExtractionResult.pages`` JSON rows into source DTOs.
+
+    Public contract shared with the processing service, which feeds the same
+    validated page conversion into its automatic structuring stage.
 
     Each row must carry an ``int`` page number (booleans rejected) and a
     ``str`` text; anything else means the stored artifact is malformed and is
@@ -197,7 +200,7 @@ class StructuringService:
                 raise ExtractionResultNotFoundError(
                     f"extraction result {source_extraction_id} has no owning document"
                 )
-            return _pages_from_extraction(extraction)
+            return pages_from_extraction(extraction)
 
     async def _run_structurer(self, pages: list[SourcePageDTO]) -> StructuredDocumentDTO:
         """Phase B: run the segmenter outside any database transaction.

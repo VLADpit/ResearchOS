@@ -58,6 +58,7 @@ from researchos.documents.extraction import PdfExtractor
 from researchos.documents.models import Document, DocumentStatus
 from researchos.documents.repository import DocumentRepository
 from researchos.documents.storage import StorageAdapter
+from researchos.documents.structuring import DocumentStructurer
 
 from .exceptions import (
     DocumentStateConflictError,
@@ -102,6 +103,7 @@ class DocumentProcessingWorker:
         session_factory: Callable[[], AsyncSession],
         storage: StorageAdapter,
         extractor: PdfExtractor,
+        structurer: DocumentStructurer | None = None,
         poll_interval_seconds: float = 5.0,
         max_concurrency: int = 2,
         lease_duration_seconds: float = 60.0,
@@ -111,6 +113,7 @@ class DocumentProcessingWorker:
         self._session_factory = session_factory
         self._storage = storage
         self._extractor = extractor
+        self._structurer = structurer
         self._poll_interval_seconds = poll_interval_seconds
         self._max_concurrency = max_concurrency
         self._lease_duration_seconds = lease_duration_seconds
@@ -218,6 +221,7 @@ class DocumentProcessingWorker:
                     document_id,
                     token,
                     datetime.now(timezone.utc) + timedelta(seconds=self._lease_duration_seconds),
+                    stage_started_at=datetime.now(timezone.utc),
                 )
                 await session.commit()
             if claimed is None:
@@ -270,7 +274,9 @@ class DocumentProcessingWorker:
         """
         try:
             async with self._session_factory() as session:
-                service = DocumentProcessingService(session, self._storage, self._extractor)
+                service = DocumentProcessingService(
+                    session, self._storage, self._extractor, structurer=self._structurer
+                )
                 process_task = asyncio.create_task(
                     service.process_document(document_id, processing_token=token)
                 )

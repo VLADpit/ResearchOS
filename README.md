@@ -4,12 +4,13 @@
 
 The project is developed as a **modular monolith** with clear boundaries between API, application services, data persistence, and external research providers.
 
-> **Current milestone:** Task 07.1 — Frontend Foundation & Research Workspace,
-> on top of the Backend MVP (Task 06.8) end-to-end pipeline
-> Paper Discovery → PDF Upload → Text Extraction → Structural Segmentation →
-> Translation Enqueue → Translation Worker → Translation API → Verified
-> Results. The React workspace lives in `frontend/` (library, paper search,
-> paper detail with document pipeline and PDF upload).
+> **Current milestone:** Task 07.2 — Research Reader, Open Access Acquisition &
+> Processing UX, on top of the Backend MVP (Task 06.8) end-to-end pipeline
+> Paper Discovery → Open Access PDF discovery/download → Upload → Text
+> Extraction → Structural Segmentation → Reader → optional Translation →
+> Verified Results. The React workspace lives in `frontend/` (library, paper
+> search, paper detail with OA acquisition, document pipeline stages and the
+> structured-text reader with EN/RU modes).
 
 ---
 
@@ -127,6 +128,29 @@ Contract: `docs/translation_design.md`. The module lives entirely in
   for a new run and 200 for a reused identical active run; run history, run
   status and paginated segments never expose processing tokens, leases, raw
   error text or provider secrets.
+
+### Task 07.2 — Research Reader, Open Access acquisition & processing stages
+
+- Open Access acquisition (`src/researchos/documents/openaccess/`): candidate
+  discovery from stored `Paper.raw_metadata` (`best_oa_location` /
+  `locations[].pdf_url`), SSRF safety validation (scheme, credentials,
+  resolved IPs, per-redirect revalidation) and a bounded streaming downloader
+  (50 MiB cap, PDF signature) reusing `DocumentService` ingestion and
+  content-addressed storage; origin and sanitized source URL are persisted.
+- Observable processing stages: `documents.processing_stage` +
+  `stage_started_at` (migration `0007_progress_origin`, reversible) written
+  only on real transitions (`queued → extracting → structuring →
+  completed/failed`); lease/fencing/retry semantics unchanged. With the
+  worker enabled, structuring runs automatically after every successful
+  extraction inside the same attempt.
+- Manual reprocessing: `POST /api/v1/documents/{id}/reprocess` requeues an
+  unowned `failed` document without destroying previous artifacts.
+- Frontend research reader (`/papers/:paperId/documents/:documentId/reader`):
+  table of contents from real section identifiers, EN/RU/parallel modes,
+  segment matching by artifact coordinates `(section_id, kind,
+  paragraph_index)` (never text comparison), session-scoped reading position,
+  paginated segment loading, explicit translation enqueue with terminal-state
+  handling, provenance page numbers and processing/warning states.
 - Per-segment validation preserves structure, formulas, numbers, citation
   markers and provenance offsets; glossary snapshots are request-level and
   frozen with the run.
@@ -256,6 +280,9 @@ Implemented endpoints (versioned under `/api/v1`):
 | Method | Endpoint | Purpose |
 |---|---|---|
 | `POST` | `/api/v1/papers/{paper_id}/documents` | Upload a PDF for an existing paper |
+| `GET` | `/api/v1/papers/{paper_id}/open-access` | Discover Open Access PDF locations from stored provider metadata |
+| `POST` | `/api/v1/papers/{paper_id}/documents/open-access` | Download one discovered Open Access PDF and attach it (SSRF-safe, streamed, 50 MiB cap) |
+| `POST` | `/api/v1/documents/{document_id}/reprocess` | Requeue a failed document for user-initiated reprocessing (202) |
 | `GET` | `/api/v1/papers/{paper_id}/documents` | List documents attached to a paper |
 | `GET` | `/api/v1/documents/{document_id}` | Retrieve one document by ID |
 | | `GET` | `/api/v1/documents/{document_id}/extraction` | Latest successful extraction result |
@@ -303,9 +330,23 @@ Responses never expose physical storage paths or internal storage keys.
 #### Document processing status
 
 `GET /api/v1/documents/{document_id}` returns the document with its client-facing
-processing state (`status`, `attempts`, `error_code`, timestamps). Internal
+processing state (`status`, `processing_stage`, `stage_started_at`, `attempts`,
+`error_code`, `origin`, `source_url`, timestamps). Internal
 ownership data (`processing_token`, `lease_expires_at`), storage keys and raw
 error text are never exposed.
+
+`processing_stage` complements `status` with the pipeline stage the worker is
+currently in (`queued`, `extracting`, `structuring`, `completed`, `failed`;
+`downloading` is reserved for future automatic acquisition paths). Stages are
+written only on real transitions, so clients render honest stage labels and
+elapsed time instead of fabricated percentages. With `WORKER_ENABLED=true`
+every successful extraction is automatically followed by the structuring stage
+within the same worker attempt.
+
+Failed documents can be requeued by the user via
+`POST /api/v1/documents/{document_id}/reprocess` (404 unknown document, 409
+when the document is not an unowned `failed` document); previous artifacts are
+never destroyed.
 
 `status` semantics:
 
@@ -528,6 +569,15 @@ ResearchOS/
 │       │   │   ├── dto.py
 │       │   │   ├── exceptions.py
 │       │   │   └── pypdf_extractor.py
+│       │   ├── openaccess/         (OA PDF discovery + SSRF-safe download)
+│       │   │   ├── __init__.py
+│       │   │   ├── discovery.py
+│       │   │   ├── downloader.py
+│       │   │   ├── exceptions.py
+│       │   │   ├── router.py
+│       │   │   ├── safety.py
+│       │   │   ├── schemas.py
+│       │   │   └── service.py
 │       │   ├── processing/
 │       │   │   ├── __init__.py
 │       │   │   ├── exceptions.py
@@ -587,8 +637,10 @@ ResearchOS/
 │   ├── src/
 │   │   ├── api/       (API client + endpoint modules + client tests)
 │   │   ├── components/(Spinner, ErrorMessage, EmptyState, Pagination, StatusBadge)
-│   │   ├── features/  (papers/PaperCard, documents/DocumentPipelineCard, UploadPdfForm)
-│   │   ├── hooks/     (TanStack Query hooks: papers, documents, translations)
+│   │   ├── features/  (papers/PaperCard, documents/DocumentPipelineCard + stages,
+│   │   │               UploadPdfForm, openaccess/OaAcquisitionPanel,
+│   │   │               reader/ReaderPage + readerModel)
+│   │   ├── hooks/     (TanStack Query hooks: papers, documents, translations, reader)
 │   │   ├── layouts/   (AppLayout with navigation)
 │   │   ├── lib/       (queryClient, formatting helpers)
 │   │   ├── pages/     (Library, Search, PaperDetail, NotFound + page tests)

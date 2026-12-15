@@ -10,9 +10,11 @@ from .core.config import get_settings
 from .core.database import async_session_maker, dispose_db, init_db
 from .core.logging import setup_logging
 from .documents.extraction import PypdfExtractor
+from .documents.openaccess.router import openaccess_router
 from .documents.processing.worker import DocumentProcessingWorker
 from .documents.router import documents_router, papers_documents_router
 from .documents.storage import LocalStorageAdapter
+from .documents.structuring import HeuristicSegmenter
 from .documents.translation import TranslationWorker
 from .documents.translation.providers import resolve_provider
 from .documents.translation.router import translation_router
@@ -40,6 +42,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             session_factory=async_session_maker,
             storage=app.state.storage,
             extractor=PypdfExtractor(),
+            # Automatic structuring stage: every successful extraction is
+            # followed by heuristic segmentation within the same attempt.
+            structurer=HeuristicSegmenter(),
             poll_interval_seconds=settings.worker_poll_interval_seconds,
             max_concurrency=settings.worker_max_concurrency,
             lease_duration_seconds=settings.worker_lease_duration_seconds,
@@ -99,6 +104,7 @@ def create_app() -> FastAPI:
     api_v1 = APIRouter(prefix="/api/v1")
     api_v1.include_router(papers_router, prefix="/papers", tags=["papers"])
     api_v1.include_router(papers_documents_router, prefix="/papers", tags=["documents"])
+    api_v1.include_router(openaccess_router, prefix="/papers", tags=["open-access"])
     api_v1.include_router(documents_router, prefix="/documents", tags=["documents"])
     api_v1.include_router(translation_router, prefix="/documents", tags=["translation"])
     app.include_router(api_v1)

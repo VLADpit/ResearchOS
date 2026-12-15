@@ -6,6 +6,19 @@ import type {
   LatestStructuredExtractionResponse,
 } from '../types/api';
 
+/** Fetch a discovered Open Access PDF and attach it to the paper (201). */
+export function fetchOpenAccessDocument(
+  paperId: number,
+  url: string,
+  signal?: AbortSignal,
+) {
+  return apiRequest<DocumentRecord>(`/papers/${paperId}/documents/open-access`, {
+    method: 'POST',
+    json: { url },
+    signal,
+  });
+}
+
 /** List documents attached to a paper. */
 export function fetchPaperDocuments(paperId: number, page = 1, perPage = 20, signal?: AbortSignal) {
   return apiRequest<DocumentListResponse>(
@@ -39,6 +52,14 @@ export function uploadPaperDocument(paperId: number, file: File, signal?: AbortS
   return apiRequest<DocumentRecord>(`/papers/${paperId}/documents`, {
     method: 'POST',
     body: formData,
+    signal,
+  });
+}
+
+/** Requeue a failed document for user-initiated reprocessing (202). */
+export function reprocessDocument(documentId: number, signal?: AbortSignal) {
+  return apiRequest<DocumentRecord>(`/documents/${documentId}/reprocess`, {
+    method: 'POST',
     signal,
   });
 }

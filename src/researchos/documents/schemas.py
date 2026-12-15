@@ -41,6 +41,20 @@ class DocumentResponse(BaseModel):
     file_size_bytes: int
     sha256_checksum: str
     status: DocumentStatus
+    # Fine-grained pipeline stage of the latest processing attempt
+    # (queued/downloading/extracting/structuring/completed/failed); ``null``
+    # only for rows created before stage tracking existed. Complements
+    # ``status``: ``processing`` + ``structuring`` says exactly what the
+    # worker is doing right now.
+    processing_stage: str | None = None
+    # Start timestamp of the current stage (safe elapsed-time display, no
+    # fabricated ETAs).
+    stage_started_at: datetime | None = None
+    # Provenance of the attached file: ``manual_upload`` or ``open_access``.
+    origin: str = "manual_upload"
+    # Public Open Access source URL (query/fragment stripped); ``null`` for
+    # manual uploads. Untrusted display-only data.
+    source_url: str | None = None
     attempts: int
     error_code: str | None = None
     created_at: datetime

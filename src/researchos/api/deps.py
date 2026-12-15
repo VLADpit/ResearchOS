@@ -17,6 +17,7 @@ from collections.abc import AsyncIterator
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from researchos.documents.openaccess import OpenAccessService
 from researchos.documents.service import DocumentService
 from researchos.documents.storage.base import StorageAdapter
 from researchos.documents.structuring import HeuristicSegmenter, StructuringService
@@ -29,6 +30,7 @@ from ..core.database import get_session
 
 __all__ = [
     "get_document_service",
+    "get_openaccess_service",
     "get_paper_service",
     "get_provider",
     "get_session",
@@ -80,6 +82,20 @@ async def get_document_service(
     """Build a :class:`DocumentService` bound to the request session."""
     storage = get_storage(request)
     yield DocumentService(session, storage)
+
+
+async def get_openaccess_service(
+    request: Request,
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> AsyncIterator[OpenAccessService]:
+    """Build an :class:`OpenAccessService` bound to the request session.
+
+    The service creates its own short-lived HTTP client per fetch (the
+    downloader owns no long-lived resources), so no application-scoped
+    lifecycle is needed here.
+    """
+    storage = get_storage(request)
+    yield OpenAccessService(session, storage)
 
 
 async def get_structuring_service(
