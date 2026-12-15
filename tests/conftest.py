@@ -137,7 +137,8 @@ async def pg_session(migrated_test_database: str) -> AsyncGenerator[AsyncSession
     async with session_factory() as session:
         await session.execute(
             text(
-                "TRUNCATE TABLE structured_extractions, extraction_results, "
+                "TRUNCATE TABLE translated_segments, translation_runs, "
+                "structured_extractions, extraction_results, "
                 "documents, papers RESTART IDENTITY"
             )
         )

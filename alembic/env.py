@@ -15,6 +15,10 @@ from researchos.documents.models import (  # noqa: F401
     ExtractionResult,
     StructuredExtraction,
 )
+from researchos.documents.translation.models import (  # noqa: F401
+    TranslatedSegment,
+    TranslationRun,
+)
 from researchos.papers.models import Paper  # noqa: F401
 
 # Alembic config object
