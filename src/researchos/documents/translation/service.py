@@ -350,7 +350,12 @@ class TranslationService:
         params = self._generation_params_snapshot(provider)
         glossary_json = [glossary_entry_to_json(entry) for entry in request.glossary]
         run_input = TranslationRunInput(
-            source_extraction_id=request.source_extraction_id,
+            # The run's foreign key targets ``structured_extractions.id`` —
+            # one concrete artifact (design contract §8): the request's own
+            # ``source_extraction_id`` is the source *extraction result* id
+            # used for paragraph identity keys and hashing, never the run's
+            # artifact reference.
+            source_extraction_id=structured_extraction_id,
             provider_name=provider.provider_name,
             provider_version=provider.provider_version,
             model_name=provider.model_name,

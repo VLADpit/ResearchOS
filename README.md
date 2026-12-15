@@ -4,10 +4,11 @@
 
 The project is developed as a **modular monolith** with clear boundaries between API, application services, data persistence, and external research providers.
 
-> **Current milestone:** Sprint 2 — Document Processing & Structuring (foundation).
-> Paper Discovery (Sprint 1) and PDF ingestion, extraction, worker processing, and
-> structural segmentation (Sprint 2 foundation) are implemented.
-> **Next milestone (planned):** EN→RU Translation Engine (`documents/translation/`, not implemented).
+> **Current milestone:** Backend MVP (Task 06.8) — the end-to-end pipeline
+> Paper Discovery → PDF Upload → Text Extraction → Structural Segmentation →
+> Translation Enqueue → Translation Worker → Translation API → Verified
+> Results is implemented and covered by end-to-end integration tests
+> (`tests/integration/`).
 
 ---
 
@@ -90,8 +91,6 @@ Implemented:
   renews processing leases, recovers abandoned attempts after crashes and
   retries retryable failures up to three automatic attempts. Disabled by
   default (`WORKER_ENABLED=false`).
-
-Planned (not yet implemented): document retrieval of extracted content.
 
 ### Document Structuring
 
@@ -283,8 +282,8 @@ curl.exe -F "file=@paper.pdf" http://localhost:8000/api/v1/papers/1/documents
 - The same PDF uploaded twice for the same paper is rejected as a duplicate;
   the same PDF for different papers is allowed and reuses one physical
   object.
-- After a successful upload the document receives `pending` status;
-  processing/extraction is not implemented yet.
+- After a successful upload the document receives `pending` status; with
+  `WORKER_ENABLED=true` the processing worker extracts its text automatically.
 
 Status codes:
 
@@ -537,21 +536,37 @@ ResearchOS/
 │       │   │   ├── __init__.py
 │       │   │   ├── base.py
 │       │   │   └── local.py
-│       │   └── structuring/
+│       │   ├── structuring/
+│       │   │   ├── __init__.py
+│       │   │   ├── base.py
+│       │   │   ├── dto.py
+│       │   │   ├── exceptions.py
+│       │   │   ├── provenance.py
+│       │   │   ├── repository.py
+│       │   │   ├── serialization.py
+│       │   │   ├── service.py
+│       │   │   └── heuristics/
+│       │   │       ├── __init__.py
+│       │   │       ├── heading_detector.py
+│       │   │       ├── paragraph_splitter.py
+│       │   │       ├── section_classifier.py
+│       │   │       └── segmenter.py
+│       │   └── translation/
 │       │       ├── __init__.py
-│       │       ├── base.py
-│       │       ├── dto.py
-│       │       ├── exceptions.py
-│       │       ├── provenance.py
+│       │       ├── models.py
 │       │       ├── repository.py
-│       │       ├── serialization.py
+│       │       ├── router.py
+│       │       ├── schemas.py
 │       │       ├── service.py
-│       │       └── heuristics/
+│       │       ├── worker.py
+│       │       ├── dto.py
+│       │       ├── glossary.py
+│       │       ├── validation.py
+│       │       ├── exceptions.py
+│       │       └── providers/
 │       │           ├── __init__.py
-│       │           ├── heading_detector.py
-│       │           ├── paragraph_splitter.py
-│       │           ├── section_classifier.py
-│       │           └── segmenter.py
+│       │           ├── base.py
+│       │           └── openai_compatible.py
 │       ├── health/
 │       ├── papers/
 │       │   ├── dto.py
@@ -566,6 +581,7 @@ ResearchOS/
 │       │   └── openalex.py
 │       └── main.py
 ├── tests/
+│   └── integration/   (end-to-end MVP pipeline and worker lifecycle tests)
 ├── .env.example
 ├── .gitignore
 ├── .python-version
@@ -702,6 +718,85 @@ docker compose down
 This stops containers without deleting persistent database volumes.
 
 Do not use `docker compose down -v` unless you explicitly intend to delete local database data.
+
+---
+
+## End-to-end MVP scenario
+
+The complete user scenario is verified end to end by
+`tests/integration/test_translation_pipeline.py` (requires PostgreSQL and
+`TEST_DATABASE_URL`; the tests use a fake translation provider, never a paid
+external API).
+
+### Environment requirements
+
+In `.env` (see `.env.example`):
+
+```dotenv
+DATABASE_URL=postgresql+asyncpg://researchos:researchos@localhost:5432/researchos
+STORAGE_ROOT=./data/documents
+OPENALEX_API_KEY=              # optional, higher OpenAlex rate limits
+
+# Enable both persistent workers for the full pipeline:
+WORKER_ENABLED=true
+TRANSLATION_WORKER_ENABLED=true
+
+# Any OpenAI-compatible chat completions endpoint:
+TRANSLATION_PROVIDER_BASE_URL=https://api.example.com/v1
+TRANSLATION_PROVIDER_API_KEY=  # optional for local servers without auth
+TRANSLATION_PROVIDER_MODEL=<model-name>
+```
+
+Then start PostgreSQL (`docker compose up -d db`), apply migrations
+(`uv run alembic upgrade head`) and run the app (`uv run researchos`).
+
+### Full pipeline walkthrough (Windows PowerShell)
+
+```powershell
+# 1. Discover a paper (persisted locally)
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/v1/papers/search `
+  -ContentType "application/json" -Body '{"query": "quantum machine learning"}'
+
+# 2. Upload its PDF (returns a document with status "pending")
+curl.exe -F "file=@paper.pdf" http://localhost:8000/api/v1/papers/1/documents
+
+# 3. Wait until the processing worker finishes (status "completed")
+Invoke-RestMethod http://localhost:8000/api/v1/documents/1
+
+# 4. Retrieve the extracted text
+Invoke-RestMethod http://localhost:8000/api/v1/documents/1/extraction
+
+# 5. Run structural segmentation (idempotent)
+Invoke-RestMethod -Method Post `
+  http://localhost:8000/api/v1/documents/1/extractions/1/structure
+
+# 6. Enqueue an EN→RU translation (202 = new run)
+Invoke-RestMethod -Method Post `
+  http://localhost:8000/api/v1/documents/1/structured-extractions/1/translate
+
+# 7. Poll the run until status "completed" (translated_count == segment_count)
+Invoke-RestMethod http://localhost:8000/api/v1/documents/1/translations/1
+
+# 8. Retrieve translated segments with provenance (paginated)
+Invoke-RestMethod "http://localhost:8000/api/v1/documents/1/translations/1/segments?page=1&per_page=20"
+```
+
+Each translated segment carries the verbatim source text, provenance spans
+(pointing at exact code-point offsets of the original pages), preservation
+flags and warnings. The source extraction and structuring artifacts are never
+modified by translation.
+
+### Current MVP limitations
+
+- Translation is EN→RU only; one worker instance per application instance
+  (no horizontal scaling of workers yet).
+- The translation provider must be an external OpenAI-compatible endpoint;
+  translation quality depends on the chosen model.
+- PDF ingestion extracts text only (no figures, tables as images or OCR).
+- No authentication or multi-tenancy: resources are scoped per document, not
+  per user.
+- Integration tests cover the pipeline with a deterministic fake provider;
+  verification against a live LLM endpoint is a manual step.
 
 ---
 
