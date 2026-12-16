@@ -134,6 +134,16 @@ function segmentPage(): TranslatedSegmentListResponse {
 
 const READER_ROUTE = '/papers/7/documents/11/reader';
 
+/** Count fetch calls that used a specific HTTP method. */
+function countMethod(
+  fetchMock: ReturnType<typeof mockFetchRoutes>,
+  method: string,
+): number {
+  return fetchMock.mock.calls.filter(
+    ([, init]) => (init as { method?: string } | undefined)?.method === method,
+  ).length;
+}
+
 /** Render the reader under a matching route so useParams resolves. */
 function renderReader() {
   return renderWithProviders(
@@ -145,7 +155,10 @@ function renderReader() {
 }
 
 function baseRoutes(
-  overrides: Array<{ match: RegExp; response: Response | (() => Response) }> = [],
+  overrides: Array<{
+    match: RegExp;
+    response: Response | ((input: string | URL | Request, init?: RequestInit) => Response);
+  }> = [],
 ) {
   // Overrides are searched first: mockFetchRoutes returns the first match.
   return mockFetchRoutes([
@@ -167,6 +180,14 @@ function baseRoutes(
     {
       match: /translations$/,
       response: new Response(JSON.stringify(NO_TRANSLATION_RUNS), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    },
+    {
+      // No saved reading position by default (Task 07.3-T2).
+      match: /reading-position$/,
+      response: new Response(JSON.stringify(null), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       }),
@@ -360,18 +381,147 @@ describe('ReaderPage — translation actions', () => {
     expect(await screen.findByText('Обработка ещё не завершена')).toBeInTheDocument();
   });
 
-  it('saves and restores the reading position within the session', async () => {
-    vi.stubGlobal('fetch', baseRoutes());
+  it('saves the reading position to the backend after the debounce window', async () => {
+    const fetchMock = baseRoutes([
+      {
+        match: /reading-position$/,
+        response: (_input, init) =>
+          init?.method === 'PUT'
+            ? new Response(
+                JSON.stringify({
+                  paper_id: 7,
+                  document_id: 11,
+                  structured_extraction_id: 21,
+                  section_id: 'sec-methods',
+                  paragraph_index: 0,
+                  updated_at: '2026-01-04T00:00:00Z',
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+              )
+            : // GET: nothing saved yet, so the reader starts from the top.
+              new Response(JSON.stringify(null), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+      },
+    ]);
+    vi.stubGlobal('fetch', fetchMock);
+    renderReader();
+    await screen.findByText('We study things.');
+
+    const scrollRegion = screen.getByRole('region', { name: 'Текст статьи' });
+    scrollRegion.scrollTop = 120;
+    scrollRegion.dispatchEvent(new Event('scroll'));
+
+    // Nothing is sent before the debounce window elapses...
+    expect(countMethod(fetchMock, 'PUT')).toBe(0);
+
+    // ...and exactly one PUT follows, confirming with the backend response.
+    await waitFor(() => expect(countMethod(fetchMock, 'PUT')).toBe(1), { timeout: 3000 });
+    expect(await screen.findByText('Позиция сохранена')).toBeInTheDocument();
+  });
+
+  it('does not re-send the position while it has not changed', async () => {
+    const fetchMock = baseRoutes();
+    vi.stubGlobal('fetch', fetchMock);
     const { unmount } = renderReader();
     await screen.findByText('We study things.');
 
     const scrollRegion = screen.getByRole('region', { name: 'Текст статьи' });
     scrollRegion.scrollTop = 120;
     scrollRegion.dispatchEvent(new Event('scroll'));
-    expect(sessionStorage.getItem('researchos:reader:position:11')).toBe('120');
+    scrollRegion.dispatchEvent(new Event('scroll'));
+    scrollRegion.dispatchEvent(new Event('scroll'));
 
+    await waitFor(() => expect(countMethod(fetchMock, 'PUT')).toBeLessThanOrEqual(1), {
+      timeout: 3000,
+    });
     unmount();
+  });
+
+  it('shows a safe notice for a stale saved position and does not overwrite it', async () => {
+    const fetchMock = baseRoutes([
+      {
+        match: /reading-position$/,
+        response: new Response(
+          JSON.stringify({
+            paper_id: 7,
+            document_id: 11,
+            // Pinned to an older structuring artifact: stale by contract.
+            structured_extraction_id: 20,
+            section_id: 'sec-intro',
+            paragraph_index: 0,
+            updated_at: '2026-01-04T00:00:00Z',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      },
+    ]);
+    vi.stubGlobal('fetch', fetchMock);
     renderReader();
     await screen.findByText('We study things.');
+
+    expect(
+      await screen.findByText(/Сохранённое место больше недоступно/),
+    ).toBeInTheDocument();
+    // The stale position is never automatically overwritten.
+    expect(countMethod(fetchMock, 'PUT')).toBe(0);
+  });
+
+  it('restores a valid saved position without a notice or a redundant save', async () => {
+    const fetchMock = baseRoutes([
+      {
+        match: /reading-position$/,
+        response: new Response(
+          JSON.stringify({
+            paper_id: 7,
+            document_id: 11,
+            structured_extraction_id: 21,
+            section_id: 'sec-intro',
+            paragraph_index: 0,
+            updated_at: '2026-01-04T00:00:00Z',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      },
+    ]);
+    vi.stubGlobal('fetch', fetchMock);
+    const { unmount } = renderReader();
+    await screen.findByText('We study things.');
+    // Let the debounce/restore window fully elapse.
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+
+    expect(screen.queryByText(/Сохранённое место больше недоступно/)).not.toBeInTheDocument();
+    expect(countMethod(fetchMock, 'PUT')).toBe(0);
+    unmount();
+  });
+
+  it('surfaces a save failure without resetting the local reading position', async () => {
+    const fetchMock = baseRoutes([
+      {
+        match: /reading-position$/,
+        response: (_input, init) =>
+          init?.method === 'PUT'
+            ? new Response(JSON.stringify({ detail: 'Сервис временно недоступен.' }), {
+                status: 503,
+                headers: { 'Content-Type': 'application/json' },
+              })
+            : new Response(JSON.stringify(null), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+      },
+    ]);
+    vi.stubGlobal('fetch', fetchMock);
+    renderReader();
+    await screen.findByText('We study things.');
+
+    const scrollRegion = screen.getByRole('region', { name: 'Текст статьи' });
+    scrollRegion.scrollTop = 120;
+    scrollRegion.dispatchEvent(new Event('scroll'));
+
+    expect(await screen.findByText(/Не удалось сохранить позицию/)).toBeInTheDocument();
+    // The local scroll position survives the failed save.
+    expect(scrollRegion.scrollTop).toBe(120);
   });
 });

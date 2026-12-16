@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  POSITION_ANCHOR_OFFSET_PX,
   buildSegmentIndex,
   buildToc,
   firstParagraphPage,
-  readerPositionKey,
+  positionKey,
+  resolvePositionFromScroll,
   sectionTitle,
   segmentKey,
 } from './readerModel';
@@ -111,7 +113,74 @@ describe('readerModel', () => {
     expect(firstParagraphPage(section(), 9)).toBeNull();
   });
 
-  it('scopes the stored reading position per document', () => {
-    expect(readerPositionKey(42)).toBe('researchos:reader:position:42');
+  it('scopes the reading position key by document, artifact and coordinates', () => {
+    expect(positionKey(11, 21, 'sec-1', 3)).toBe('11:21:sec-1:3');
+    // Different artifact -> different key (stale positions never collide).
+    expect(positionKey(11, 22, 'sec-1', 3)).not.toBe(positionKey(11, 21, 'sec-1', 3));
+  });
+
+  it('resolves the reading target from stable data attributes, never text', () => {
+    const container = globalThis.document.createElement('div');
+    const sectionA = globalThis.document.createElement('section');
+    sectionA.dataset.sectionId = 'sec-a';
+    const sectionB = globalThis.document.createElement('section');
+    sectionB.dataset.sectionId = 'sec-b';
+    const paragraph = (index: number, top: number) => {
+      const element = globalThis.document.createElement('div');
+      element.dataset.paragraphIndex = String(index);
+      Object.defineProperty(element, 'offsetTop', { value: top });
+      return element;
+    };
+    Object.defineProperty(sectionA, 'offsetTop', { value: 0 });
+    Object.defineProperty(sectionB, 'offsetTop', { value: 1000 });
+    sectionA.append(paragraph(0, 10), paragraph(1, 500));
+    sectionB.append(paragraph(0, 1010), paragraph(1, 1500));
+    container.append(sectionA, sectionB);
+    // jsdom has no layout: only the explicit offsetTop values are visible.
+    container.scrollTop = 480;
+
+    expect(resolvePositionFromScroll(container)).toEqual({
+      sectionId: 'sec-a',
+      paragraphIndex: 1,
+    });
+    container.scrollTop = 1490;
+    expect(resolvePositionFromScroll(container)).toEqual({
+      sectionId: 'sec-b',
+      paragraphIndex: 1,
+    });
+    // Scrolled above everything: the first positionable paragraph wins.
+    container.scrollTop = 0;
+    expect(resolvePositionFromScroll(container)).toEqual({
+      sectionId: 'sec-a',
+      paragraphIndex: 0,
+    });
+  });
+
+  it('returns null when the container has no positionable paragraph', () => {
+    const container = globalThis.document.createElement('div');
+    expect(resolvePositionFromScroll(container)).toBeNull();
+
+    const emptySection = globalThis.document.createElement('section');
+    emptySection.dataset.sectionId = 'sec-empty';
+    container.append(emptySection);
+    expect(resolvePositionFromScroll(container)).toBeNull();
+  });
+
+  it('uses the anchor offset when resolving the active paragraph', () => {
+    const container = globalThis.document.createElement('div');
+    const section = globalThis.document.createElement('section');
+    section.dataset.sectionId = 'sec-a';
+    const paragraph = globalThis.document.createElement('div');
+    paragraph.dataset.paragraphIndex = '0';
+    Object.defineProperty(paragraph, 'offsetTop', { value: POSITION_ANCHOR_OFFSET_PX });
+    section.append(paragraph);
+    container.append(section);
+    container.scrollTop = 0;
+
+    // The paragraph starts exactly at the anchor: it is the active one.
+    expect(resolvePositionFromScroll(container)).toEqual({
+      sectionId: 'sec-a',
+      paragraphIndex: 0,
+    });
   });
 });

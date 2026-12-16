@@ -65,7 +65,7 @@ export function SearchPage() {
             <p className="page__count">Найдено: {search.data.total}</p>
             <div className="paper-list">
               {search.data.items.map((paper) => (
-                <PaperCard key={paper.id} paper={paper} />
+                <PaperCard key={paper.id} paper={paper} libraryState={null} />
               ))}
             </div>
           </>

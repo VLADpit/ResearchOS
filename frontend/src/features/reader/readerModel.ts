@@ -88,7 +88,67 @@ export function firstParagraphPage(section: StructuredSectionJson, index: number
   return span ? span.page_number : null;
 }
 
-/** sessionStorage key of the reading position for one document. */
-export function readerPositionKey(documentId: number): string {
-  return `researchos:reader:position:${documentId}`;
+/** Pixels above the scroll top that still count as "inside" an element. */
+export const POSITION_ANCHOR_OFFSET_PX = 24;
+
+/**
+ * Stable identity of a reading position inside one structuring artifact.
+ * Headings are never positions; only paragraph coordinates are used.
+ */
+export function positionKey(
+  documentId: number,
+  artifactId: number,
+  sectionId: string,
+  paragraphIndex: number,
+): string {
+  return `${documentId}:${artifactId}:${sectionId}:${paragraphIndex}`;
+}
+
+/** Resolved reading target: stable coordinates, never paragraph text. */
+export interface ReadingPositionTarget {
+  sectionId: string;
+  paragraphIndex: number;
+}
+
+/**
+ * Resolve the paragraph currently under the reading anchor of a scroll
+ * container from stable `data-section-id` / `data-paragraph-index`
+ * attributes. Text is never inspected: the answer is always a coordinate
+ * pair that survives Original / Translation / Parallel mode switches.
+ *
+ * Returns `null` when the container holds no positionable paragraph (for
+ * example only empty sections), so callers skip the save instead of
+ * inventing a position.
+ */
+export function resolvePositionFromScroll(
+  container: HTMLElement,
+  anchorOffsetPx: number = POSITION_ANCHOR_OFFSET_PX,
+): ReadingPositionTarget | null {
+  const sections = Array.from(container.querySelectorAll<HTMLElement>('[data-section-id]'));
+  if (sections.length === 0) return null;
+
+  const anchor = container.scrollTop + anchorOffsetPx;
+  let activeSection = sections[0];
+  for (const section of sections) {
+    // Sections render in document order; the last one that starts above the
+    // anchor is the section being read.
+    if (section.offsetTop <= anchor) activeSection = section;
+    else break;
+  }
+
+  const sectionId = activeSection.dataset.sectionId;
+  const paragraphs = Array.from(
+    activeSection.querySelectorAll<HTMLElement>('[data-paragraph-index]'),
+  );
+  if (!sectionId || paragraphs.length === 0) return null;
+
+  let activeParagraph = paragraphs[0];
+  for (const paragraph of paragraphs) {
+    if (paragraph.offsetTop <= anchor) activeParagraph = paragraph;
+    else break;
+  }
+
+  const paragraphIndex = Number(activeParagraph.dataset.paragraphIndex);
+  if (!Number.isInteger(paragraphIndex) || paragraphIndex < 0) return null;
+  return { sectionId, paragraphIndex };
 }

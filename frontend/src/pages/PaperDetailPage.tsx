@@ -5,7 +5,9 @@ import { Spinner } from '../components/Spinner';
 import { DocumentPipelineCard } from '../features/documents/DocumentPipelineCard';
 import { UploadPdfForm } from '../features/documents/UploadPdfForm';
 import { OaAcquisitionPanel } from '../features/openaccess/OaAcquisitionPanel';
+import { LibraryStateControls } from '../features/papers/LibraryStateControls';
 import { formatAuthors, paperSourceLabel } from '../features/papers/paperFormat';
+import { useLibraryState } from '../hooks/useLibraryState';
 import { usePaper } from '../hooks/usePapers';
 import { usePaperDocuments } from '../hooks/useDocuments';
 import { formatDate } from '../lib/format';
@@ -24,6 +26,7 @@ export function PaperDetailPage() {
   const paperId = parsePaperId(rawId);
   const paper = usePaper(paperId ?? -1);
   const documents = usePaperDocuments(paperId ?? -1);
+  const libraryState = useLibraryState(paperId);
 
   if (paperId === null) {
     return (
@@ -93,6 +96,13 @@ export function PaperDetailPage() {
                 <dd>{paperSourceLabel(paper.data)}</dd>
               </div>
             </dl>
+            <div className="paper-detail__actions">
+              <LibraryStateControls
+                paperId={paperId}
+                state={libraryState.data ?? null}
+                variant="default"
+              />
+            </div>
           </header>
           {paper.data.abstract ? (
             <section className="paper-detail__abstract">

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { screen } from '@testing-library/react';
 import { PaperCard } from './PaperCard';
 import { formatAuthors } from './paperFormat';
+import { renderWithProviders } from '../../test/testUtils';
 import type { Paper } from '../../types/api';
 
 const basePaper: Paper = {
@@ -21,11 +21,9 @@ const basePaper: Paper = {
 
 describe('PaperCard', () => {
   it('links to the paper detail page and shows a DOI placeholder when absent', () => {
-    render(
-      <MemoryRouter>
-        <PaperCard paper={basePaper} />
-      </MemoryRouter>,
-    );
+    renderWithProviders(<PaperCard paper={basePaper} libraryState={null} />, {
+      route: '/papers/7',
+    });
 
     const titleLink = screen.getByRole('link', { name: 'Test paper' });
     expect(titleLink).toHaveAttribute('href', '/papers/7');

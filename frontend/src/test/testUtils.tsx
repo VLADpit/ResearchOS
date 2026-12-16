@@ -43,16 +43,21 @@ export function mockJsonResponse(status: number, body: unknown): Response {
   });
 }
 
-/** Route a mocked fetch by URL substring. */
+/** Route a mocked fetch by URL substring; factories also see method/init. */
 export function mockFetchRoutes(
-  routes: Array<{ match: RegExp; response: Response | (() => Response) }>,
+  routes: Array<{
+    match: RegExp;
+    response: Response | ((input: string | URL | Request, init?: RequestInit) => Response);
+  }>,
 ) {
-  return vi.fn().mockImplementation(async (input: string | URL | Request) => {
+  return vi.fn().mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const route = routes.find((candidate) => candidate.match.test(url));
     if (!route) {
       throw new Error(`Unexpected fetch call: ${url}`);
     }
-    return typeof route.response === 'function' ? route.response() : route.response.clone();
+    return typeof route.response === 'function'
+      ? route.response(input, init)
+      : route.response.clone();
   });
 }

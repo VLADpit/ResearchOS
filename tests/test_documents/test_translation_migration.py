@@ -80,7 +80,7 @@ class TestTranslationMigration:
     ) -> None:
         """The session-migrated database is at head and carries the full contract."""
         current = _run_alembic(test_database_url, "current")
-        assert "0007_progress_origin" in current
+        assert "0009_reading_position" in current
         assert "(head)" in current
 
         tables, indexes = await _translation_state(test_database_url)
@@ -165,7 +165,7 @@ class TestTranslationMigration:
         assert _TRANSLATION_TABLES <= tables
         assert _TRANSLATION_INDEXES <= indexes
         current = _run_alembic(test_database_url, "current")
-        assert "0007_progress_origin" in current
+        assert "0009_reading_position" in current
 
     async def test_clean_database_full_chain_applies_0006(
         self, test_database_url: str, migrated_test_database: str

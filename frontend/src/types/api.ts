@@ -45,6 +45,58 @@ export interface PaperSearchRequest {
 }
 
 // ---------------------------------------------------------------------------
+// Workspace / personal library state (Task 07.3-T1)
+// ---------------------------------------------------------------------------
+
+export type ReadStatus = 'unread' | 'in_progress' | 'read';
+
+export const READ_STATUS_LABELS: Readonly<Record<ReadStatus, string>> = {
+  unread: 'Не прочитано',
+  in_progress: 'Читаю',
+  read: 'Прочитано',
+};
+
+export const READ_STATUS_SHORT_LABELS: Readonly<Record<ReadStatus, string>> = {
+  unread: 'Не читал',
+  in_progress: 'Читаю',
+  read: 'Прочитано',
+};
+
+export interface PaperLibraryState {
+  paper_id: number;
+  is_favorite: boolean;
+  read_status: ReadStatus;
+}
+
+/** Partial update of library state; at least one field is required. */
+export interface PatchLibraryStateRequest {
+  is_favorite?: boolean;
+  read_status?: ReadStatus;
+}
+
+// ---------------------------------------------------------------------------
+// Reading position (Task 07.3-T2)
+// ---------------------------------------------------------------------------
+
+/** Saved reading position of one paper, pinned to one structuring artifact. */
+export interface ReadingPosition {
+  paper_id: number;
+  document_id: number;
+  structured_extraction_id: number;
+  section_id: string;
+  paragraph_index: number;
+  updated_at: string;
+}
+
+/** Full replacement body of the reading position (PUT). */
+export interface ReadingPositionUpdateRequest {
+  document_id: number;
+  structured_extraction_id: number;
+  section_id: string;
+  paragraph_index: number;
+}
+
+// ---------------------------------------------------------------------------
 // Documents
 // ---------------------------------------------------------------------------
 

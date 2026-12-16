@@ -1,8 +1,12 @@
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorMessage } from '../../components/ErrorMessage';
 import { Spinner } from '../../components/Spinner';
+import {
+  useReadingPosition,
+  useSaveReadingPosition,
+} from '../../hooks/useReadingPosition';
 import {
   useAllTranslationSegments,
   useEnqueueTranslation,
@@ -11,22 +15,32 @@ import {
   useReaderTranslationRuns,
 } from '../../hooks/useReader';
 import type {
+  ReadingPositionUpdateRequest,
   StructuredDocumentJson,
   StructuredSectionJson,
   TranslationRun,
   TranslatedSegment,
 } from '../../types/api';
 import {
+  POSITION_ANCHOR_OFFSET_PX,
   READER_MODE_LABELS,
   buildSegmentIndex,
   buildToc,
   firstParagraphPage,
-  readerPositionKey,
+  positionKey,
+  resolvePositionFromScroll,
   sectionTitle,
   segmentKey,
   type ReaderMode,
+  type ReadingPositionTarget,
   type TocEntry,
 } from './readerModel';
+
+/** Debounce window for reading-position saves (milliseconds). */
+const READER_POSITION_SAVE_DEBOUNCE_MS = 800;
+
+/** UI state of the position save indicator derived from the mutation. */
+export type PositionSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
 /** Runtime validation of the stored `structured_data` payload. */
 function parseStructuredDocument(value: unknown): StructuredDocumentJson | null {
@@ -68,6 +82,17 @@ export function ReaderPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const savedPosition = useRef<number>(0);
 
+  // Persistent reading position (Task 07.3-T2): restored from the backend on
+  // open and saved (debounced) whenever the reading spot changes.
+  const positionQuery = useReadingPosition(paperId);
+  const savePosition = useSaveReadingPosition(paperId);
+  const restoreDoneRef = useRef(false);
+  const lastSavedKeyRef = useRef<string | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const pendingTargetRef = useRef<ReadingPositionTarget | null>(null);
+  const contextRef = useRef<{ documentId: number; artifactId: number } | null>(null);
+  const [staleNotice, setStaleNotice] = useState(false);
+
   const doc = document.data;
   const parsed = useMemo(
     () => (artifact ? parseStructuredDocument(artifact.structured_data) : null),
@@ -76,17 +101,141 @@ export function ReaderPage() {
   const segmentIndex = useMemo(() => buildSegmentIndex(segments.data ?? []), [segments.data]);
   const toc = useMemo(() => (parsed ? buildToc(parsed) : []), [parsed]);
 
-  // Restore the reading position once the content is first rendered.
-  const hasContent = parsed !== null;
-  useLayoutEffect(() => {
-    if (documentId === null || !hasContent) return;
-    const stored = sessionStorage.getItem(readerPositionKey(documentId));
-    const position = stored ? Number(stored) : 0;
-    if (Number.isFinite(position) && position > 0 && scrollRef.current) {
-      scrollRef.current.scrollTop = position;
+  // The save context follows the loaded document/artifact data.
+  contextRef.current =
+    documentId !== null && artifactId !== null ? { documentId, artifactId } : null;
+
+  // Reset all position state when the user opens a different paper/document:
+  // the previous article's position must never leak into the new Reader.
+  useEffect(() => {
+    restoreDoneRef.current = false;
+    lastSavedKeyRef.current = null;
+    pendingTargetRef.current = null;
+    setStaleNotice(false);
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
     }
+  }, [paperId, documentId]);
+
+  /** Persist the pending target now (called by the debounce timer). */
+  const flushSave = () => {
+    const target = pendingTargetRef.current;
+    const context = contextRef.current;
+    pendingTargetRef.current = null;
+    if (!target || !context) return;
+    const key = positionKey(
+      context.documentId,
+      context.artifactId,
+      target.sectionId,
+      target.paragraphIndex,
+    );
+    // Never PUT a position that was already confirmed saved: this also
+    // breaks any restore -> scroll -> save loop.
+    if (lastSavedKeyRef.current === key) return;
+    const previousKey = lastSavedKeyRef.current;
+    lastSavedKeyRef.current = key;
+    const request: ReadingPositionUpdateRequest = {
+      document_id: context.documentId,
+      structured_extraction_id: context.artifactId,
+      section_id: target.sectionId,
+      paragraph_index: target.paragraphIndex,
+    };
+    savePosition.mutate(request, {
+      onError: () => {
+        // A transient failure must not strand the dedup state: allow the
+        // same position to be retried on the next change. The local scroll
+        // position is never touched by a failed save.
+        lastSavedKeyRef.current = previousKey;
+      },
+    });
+  };
+
+  // The unmount cleanup reads the latest closures through a ref.
+  const flushRef = useRef(flushSave);
+  flushRef.current = flushSave;
+
+  // Closing the Reader during the debounce window must not lose the last
+  // reading spot: flush the pending save immediately on unmount.
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      flushRef.current();
+    };
+  }, []);
+
+  /** Schedule a debounced save for a newly resolved reading target. */
+  const scheduleSave = (target: ReadingPositionTarget) => {
+    pendingTargetRef.current = target;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      flushSave();
+    }, READER_POSITION_SAVE_DEBOUNCE_MS);
+  };
+
+  /** Scroll handler: capture the pixel offset and schedule a position save. */
+  const handleReadingScroll = () => {
+    if (scrollRef.current) savedPosition.current = scrollRef.current.scrollTop;
+    if (!scrollRef.current) return;
+    const target = resolvePositionFromScroll(scrollRef.current);
+    if (target) scheduleSave(target);
+  };
+
+  // Restore the saved position once the content is first rendered.
+  const hasContent = parsed !== null;
+  useEffect(() => {
+    if (restoreDoneRef.current) return;
+    if (!hasContent || artifactId === null || documentId === null) return;
+    // Wait for the position request to settle: an error means "unknown" and
+    // the reader starts from the top without touching the stored position.
+    if (positionQuery.isPending) return;
+    restoreDoneRef.current = true;
+    const saved = positionQuery.data;
+    if (!saved || !parsed) return;
+    // A position pinned to another document or an older structuring artifact
+    // is stale: never jump to an approximate spot and never overwrite it
+    // automatically — only an explicit user action (scroll / TOC) saves a
+    // new position afterwards.
+    if (saved.document_id !== documentId || saved.structured_extraction_id !== artifactId) {
+      setStaleNotice(true);
+      return;
+    }
+    const section = parsed.sections.find((candidate) => candidate.section_id === saved.section_id);
+    const paragraph = section?.paragraphs.find(
+      (candidate) => candidate.index === saved.paragraph_index,
+    );
+    if (!section || !paragraph) {
+      setStaleNotice(true);
+      return;
+    }
+    // Seed the dedup key so the restoration scroll does not re-save.
+    lastSavedKeyRef.current = positionKey(
+      documentId,
+      artifactId,
+      saved.section_id,
+      saved.paragraph_index,
+    );
+    window.requestAnimationFrame(() => {
+      const container = scrollRef.current;
+      if (!container) return;
+      const element = container.querySelector<HTMLElement>(
+        `[data-section-id="${CSS.escape(saved.section_id)}"] [data-paragraph-index="${saved.paragraph_index}"]`,
+      );
+      if (!element) return;
+      const top =
+        element.getBoundingClientRect().top -
+        container.getBoundingClientRect().top +
+        container.scrollTop;
+      container.scrollTop = Math.max(0, top - POSITION_ANCHOR_OFFSET_PX);
+    });
     // Runs once when the content appears; later renders must not fight the user.
-  }, [hasContent, documentId]);
+  }, [hasContent, parsed, artifactId, documentId, positionQuery.isPending, positionQuery.data]);
 
   // Keep the reading position stable across mode switches.
   useLayoutEffect(() => {
@@ -94,6 +243,14 @@ export function ReaderPage() {
       scrollRef.current.scrollTop = savedPosition.current;
     }
   }, [mode]);
+
+  const saveStatus: PositionSaveStatus = savePosition.isPending
+    ? 'saving'
+    : savePosition.isError
+      ? 'error'
+      : savePosition.isSuccess
+        ? 'saved'
+        : 'idle';
 
   if (paperId === null || documentId === null) {
     return (
@@ -185,12 +342,10 @@ export function ReaderPage() {
         <ReaderContent
           parsed={parsed}
           artifactId={artifactId as number}
-          documentId={documentId}
           origin={doc.origin}
           mode={mode}
           onModeChange={setMode}
           scrollRef={scrollRef}
-          savedPosition={savedPosition}
           toc={toc}
           segmentIndex={segmentIndex}
           segmentsPending={completedRunId !== null && segments.isPending}
@@ -199,6 +354,9 @@ export function ReaderPage() {
           activeRun={runActive ? newestRun : null}
           newestRun={newestRun}
           enqueue={enqueue}
+          onReadingScroll={handleReadingScroll}
+          saveStatus={saveStatus}
+          staleNotice={staleNotice}
         />
       ) : null}
     </div>
@@ -207,12 +365,10 @@ export function ReaderPage() {
 interface ReaderContentProps {
   parsed: StructuredDocumentJson;
   artifactId: number;
-  documentId: number;
   origin: string;
   mode: ReaderMode;
   onModeChange: (mode: ReaderMode) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
-  savedPosition: RefObject<number>;
   toc: TocEntry[];
   segmentIndex: Map<string, TranslatedSegment>;
   segmentsPending: boolean;
@@ -228,17 +384,19 @@ interface ReaderContentProps {
     isSuccess: boolean;
     reset: () => void;
   };
+  /** Called on every scroll event; the parent debounces the persistence. */
+  onReadingScroll: () => void;
+  saveStatus: PositionSaveStatus;
+  staleNotice: boolean;
 }
 
 /** Article body: TOC sidebar, mode switcher, warnings and section content. */
 function ReaderContent({
   parsed,
-  documentId,
   origin,
   mode,
   onModeChange,
   scrollRef,
-  savedPosition,
   toc,
   segmentIndex,
   segmentsPending,
@@ -247,15 +405,13 @@ function ReaderContent({
   activeRun,
   newestRun,
   enqueue,
+  onReadingScroll,
+  saveStatus,
+  staleNotice,
 }: ReaderContentProps) {
   const hasTranslation = newestRun?.status === 'completed';
   const translationActive = activeRun !== null;
   const translationFailed = newestRun?.status === 'failed';
-
-  const capturePosition = () => {
-    if (scrollRef.current) savedPosition.current = scrollRef.current.scrollTop;
-    sessionStorage.setItem(readerPositionKey(documentId), String(savedPosition.current));
-  };
 
   const scrollToSection = (position: number) => {
     const target = document.getElementById(`reader-section-${position}`);
@@ -314,7 +470,14 @@ function ReaderContent({
             newestRun={newestRun}
             enqueue={enqueue}
           />
+          <PositionSaveIndicator status={saveStatus} />
         </header>
+
+        {staleNotice ? (
+          <p className="reader-note" role="status">
+            Сохранённое место больше недоступно: документ был переработан.
+          </p>
+        ) : null}
 
         {segmentsPending ? <p className="reader-note">Загрузка переведённых сегментов…</p> : null}
         {segmentsError ? (
@@ -324,7 +487,7 @@ function ReaderContent({
         <div
           className="reader-scroll"
           ref={scrollRef}
-          onScroll={capturePosition}
+          onScroll={onReadingScroll}
           role="region"
           aria-label="Текст статьи"
         >
@@ -341,6 +504,34 @@ function ReaderContent({
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Unobtrusive reading-position save indicator. The success state is derived
+ * from the mutation result, so it only appears after the backend confirmed
+ * the save; failures never reset the local reading position.
+ */
+function PositionSaveIndicator({ status }: { status: PositionSaveStatus }) {
+  if (status === 'idle') return null;
+  if (status === 'saving') {
+    return (
+      <span className="reader-note" role="status">
+        Сохранение…
+      </span>
+    );
+  }
+  if (status === 'saved') {
+    return (
+      <span className="reader-note" role="status">
+        Позиция сохранена
+      </span>
+    );
+  }
+  return (
+    <span className="reader-note reader-note--error" role="status">
+      Не удалось сохранить позицию
+    </span>
   );
 }
 
@@ -418,7 +609,11 @@ function ReaderSection({
 }) {
   const HeadingTag = section.heading_level && section.heading_level <= 2 ? 'h2' : 'h3';
   return (
-    <section className="reader-section" id={`reader-section-${position}`}>
+    <section
+      className="reader-section"
+      id={`reader-section-${position}`}
+      data-section-id={section.section_id}
+    >
       <HeadingTag className="reader-section__heading">
         {sectionTitle(section)}
         {section.classification.label !== 'unclassified' ? (
@@ -433,7 +628,11 @@ function ReaderSection({
           const segment = hasTranslation ? segmentIndex.get(key) : undefined;
           const page = firstParagraphPage(section, paragraph.index);
           return (
-            <div key={paragraph.index} className="reader-paragraph">
+            <div
+              key={paragraph.index}
+              className="reader-paragraph"
+              data-paragraph-index={paragraph.index}
+            >
               <p className="reader-paragraph__text">{paragraph.text}</p>
               {mode !== 'original' ? (
                 <p

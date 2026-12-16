@@ -56,6 +56,12 @@ from researchos.providers.openalex import (
     ProviderServerError,
     ProviderUnavailableError,
 )
+from researchos.workspace.exceptions import DocumentNotFoundError as WorkspaceDocumentNotFoundError
+from researchos.workspace.exceptions import (
+    InvalidReadingPositionError,
+    StructuredExtractionNotFoundError,
+)
+from researchos.workspace.exceptions import PaperNotFoundError as WorkspacePaperNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +94,9 @@ _OA_DOWNLOAD_FAILED_DETAIL = "Open Access PDF source could not be downloaded."
 _DOCUMENT_NOT_FOUND_DETAIL = "Document not found."
 _DOCUMENT_NOT_REPROCESSABLE_DETAIL = (
     "Document cannot be reprocessed: only failed documents can be requeued."
+)
+_READING_POSITION_INVALID_DETAIL = (
+    "Invalid reading position for the referenced structured extraction."
 )
 
 
@@ -444,6 +453,47 @@ def handle_document_not_reprocessable_error(
     )
 
 
+def handle_workspace_document_not_found_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map the workspace-domain :class:`DocumentNotFoundError` to HTTP 404."""
+    _log_domain_error("Workspace document not found error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": _DOCUMENT_NOT_FOUND_DETAIL},
+    )
+
+
+def handle_structured_extraction_not_found_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map the workspace-domain structured-extraction error to HTTP 404."""
+    _log_domain_error("Structured extraction not found error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": _SOURCE_ARTIFACT_NOT_FOUND_DETAIL},
+    )
+
+
+def handle_invalid_reading_position_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`InvalidReadingPositionError` to HTTP 422.
+
+    A position that conflicts with the referenced paper/document/artifact
+    chain (foreign document, unknown section, out-of-range paragraph) is a
+    rejected input, never a server problem.
+    """
+    _log_domain_error("Invalid reading position error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": _READING_POSITION_INVALID_DETAIL},
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register all domain exception handlers on the application."""
     app.add_exception_handler(ServiceValidationError, handle_service_validation_error)
@@ -481,3 +531,11 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(
         DocumentNotReprocessableError, handle_document_not_reprocessable_error
     )
+    app.add_exception_handler(WorkspacePaperNotFoundError, handle_paper_not_found_error)
+    app.add_exception_handler(
+        WorkspaceDocumentNotFoundError, handle_workspace_document_not_found_error
+    )
+    app.add_exception_handler(
+        StructuredExtractionNotFoundError, handle_structured_extraction_not_found_error
+    )
+    app.add_exception_handler(InvalidReadingPositionError, handle_invalid_reading_position_error)

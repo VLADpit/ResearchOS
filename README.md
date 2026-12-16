@@ -148,7 +148,9 @@ Contract: `docs/translation_design.md`. The module lives entirely in
 - Frontend research reader (`/papers/:paperId/documents/:documentId/reader`):
   table of contents from real section identifiers, EN/RU/parallel modes,
   segment matching by artifact coordinates `(section_id, kind,
-  paragraph_index)` (never text comparison), session-scoped reading position,
+  paragraph_index)` (never text comparison), persistent server-backed reading
+  position (debounced PUT, restored by stable coordinates and pinned to the
+  loaded structuring artifact; stale positions are never auto-restored),
   paginated segment loading, explicit translation enqueue with terminal-state
   handling, provenance page numbers and processing/warning states.
 - Per-segment validation preserves structure, formulas, numbers, citation
@@ -440,6 +442,38 @@ Implemented endpoints (versioned under `/api/v1`):
 | `GET` | `/api/v1/papers` | List locally stored papers |
 | `GET` | `/api/v1/papers/{paper_id}` | Retrieve a paper by local ID |
 
+### Workspace API (personal library state and reading position)
+
+User-owned state lives in separate tables referencing `papers.id` (Tasks
+07.3-T1 / 07.3-T2); bibliographic provider metadata stays immutable.
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/papers/{paper_id}/library-state` | Favorite flag and read status (defaults when never saved) |
+| `PATCH` | `/api/v1/papers/{paper_id}/library-state` | Partially update `is_favorite` / `read_status` |
+| `GET` | `/api/v1/papers/{paper_id}/reading-position` | Saved reading position or `null` |
+| `PUT` | `/api/v1/papers/{paper_id}/reading-position` | Save or fully replace the reading position |
+| `DELETE` | `/api/v1/papers/{paper_id}/reading-position` | Delete the saved position (idempotent) |
+
+The reading position is one row per paper, pinned to a concrete
+`structured_extraction_id`:
+
+```json
+{
+  "document_id": 1,
+  "structured_extraction_id": 3,
+  "section_id": "sec-...",
+  "paragraph_index": 4
+}
+```
+
+PUT validates the whole chain (paper → document → structuring artifact →
+section → paragraph): 404 for an unknown paper/document/artifact, 422 for a
+foreign document, an unknown section, an out-of-range or negative paragraph
+index. A position saved against an older structuring artifact is returned by
+GET unchanged and stays in the database; the reader refuses to restore it
+into a newer artifact version and shows a safe notice instead.
+
 #### `POST /api/v1/papers/search`
 
 Request body:
@@ -626,6 +660,15 @@ ResearchOS/
 │       │   ├── router.py
 │       │   ├── schemas.py
 │       │   └── service.py
+│       ├── workspace/          (user library state + reading position)
+│       │   ├── __init__.py
+│       │   ├── dto.py
+│       │   ├── exceptions.py
+│       │   ├── models.py
+│       │   ├── repository.py
+│       │   ├── router.py
+│       │   ├── schemas.py
+│       │   └── service.py
 │       ├── providers/
 │       │   ├── base.py
 │       │   ├── schemas.py
@@ -640,7 +683,8 @@ ResearchOS/
 │   │   ├── features/  (papers/PaperCard, documents/DocumentPipelineCard + stages,
 │   │   │               UploadPdfForm, openaccess/OaAcquisitionPanel,
 │   │   │               reader/ReaderPage + readerModel)
-│   │   ├── hooks/     (TanStack Query hooks: papers, documents, translations, reader)
+│   │   ├── hooks/     (TanStack Query hooks: papers, documents, translations,
+│   │   │              reader, library state, reading position)
 │   │   ├── layouts/   (AppLayout with navigation)
 │   │   ├── lib/       (queryClient, formatting helpers)
 │   │   ├── pages/     (Library, Search, PaperDetail, NotFound + page tests)

@@ -20,6 +20,7 @@ from researchos.documents.translation.models import (  # noqa: F401
     TranslationRun,
 )
 from researchos.papers.models import Paper  # noqa: F401
+from researchos.workspace.models import PaperLibraryState  # noqa: F401
 
 # Alembic config object
 config = context.config

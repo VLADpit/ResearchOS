@@ -21,6 +21,7 @@ from .documents.translation.router import translation_router
 from .health.router import router as health_router
 from .papers.router import router as papers_router
 from .providers.openalex import OpenAlexProvider
+from .workspace.router import router as workspace_router
 
 
 @asynccontextmanager
@@ -107,6 +108,7 @@ def create_app() -> FastAPI:
     api_v1.include_router(openaccess_router, prefix="/papers", tags=["open-access"])
     api_v1.include_router(documents_router, prefix="/documents", tags=["documents"])
     api_v1.include_router(translation_router, prefix="/documents", tags=["translation"])
+    api_v1.include_router(workspace_router, prefix="/papers", tags=["workspace"])
     app.include_router(api_v1)
 
     # Health endpoints stay outside API versioning by design.

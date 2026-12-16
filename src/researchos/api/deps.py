@@ -25,6 +25,10 @@ from researchos.documents.translation.providers import OpenAICompatibleTranslati
 from researchos.documents.translation.service import TranslationService
 from researchos.papers.service import PaperService
 from researchos.providers.base import PaperProvider
+from researchos.workspace.service import (
+    PaperLibraryStateService,
+    ReadingPositionService,
+)
 
 from ..core.database import get_session
 
@@ -33,11 +37,13 @@ __all__ = [
     "get_openaccess_service",
     "get_paper_service",
     "get_provider",
+    "get_reading_position_service",
     "get_session",
     "get_storage",
     "get_structuring_service",
     "get_translation_enqueue_service",
     "get_translation_service",
+    "get_workspace_service",
 ]
 
 
@@ -140,3 +146,17 @@ async def get_translation_enqueue_service(
         yield TranslationService(session, provider)
     finally:
         await provider.aclose()
+
+
+async def get_workspace_service(
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> AsyncIterator[PaperLibraryStateService]:
+    """Build a :class:`PaperLibraryStateService` bound to the request session."""
+    yield PaperLibraryStateService(session)
+
+
+async def get_reading_position_service(
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> AsyncIterator[ReadingPositionService]:
+    """Build a :class:`ReadingPositionService` bound to the request session."""
+    yield ReadingPositionService(session)

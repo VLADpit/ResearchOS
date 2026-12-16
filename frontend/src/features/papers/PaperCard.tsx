@@ -1,9 +1,16 @@
 import { Link } from 'react-router-dom';
-import type { Paper } from '../../types/api';
+import type { Paper, PaperLibraryState } from '../../types/api';
 import { formatAuthors } from './paperFormat';
+import { LibraryStateControls } from './LibraryStateControls';
 
 /** Compact research-library card linking to the paper detail page. */
-export function PaperCard({ paper }: { paper: Paper }) {
+export function PaperCard({
+  paper,
+  libraryState,
+}: {
+  paper: Paper;
+  libraryState: PaperLibraryState | null;
+}) {
   return (
     <article className="paper-card">
       <div className="paper-card__header">
@@ -38,6 +45,11 @@ export function PaperCard({ paper }: { paper: Paper }) {
       {paper.abstract ? (
         <p className="paper-card__abstract">{paper.abstract}</p>
       ) : null}
+      <LibraryStateControls
+        paperId={paper.id}
+        state={libraryState}
+        variant="compact"
+      />
     </article>
   );
 }

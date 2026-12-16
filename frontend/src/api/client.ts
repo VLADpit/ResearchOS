@@ -90,7 +90,7 @@ async function parseBody(response: Response): Promise<unknown> {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   /** JSON-serializable body; omit for multipart uploads. */
   json?: unknown;
   /** Pre-built body (e.g. FormData); mutually exclusive with `json`. */
