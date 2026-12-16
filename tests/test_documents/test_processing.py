@@ -131,17 +131,17 @@ class FakeStorage:
         self._open_error = open_error
         self.opened: list[BinaryIO] = []
 
-    def save(self, checksum: str, content: BinaryIO) -> str:
+    def save(self, checksum: str, content: BinaryIO, *, extension: str = "pdf") -> str:
         raise NotImplementedError("processing never writes to storage")
 
-    def open_read(self, checksum: str) -> BinaryIO:
+    def open_read(self, checksum: str, *, extension: str = "pdf") -> BinaryIO:
         if self._open_error is not None:
             raise self._open_error
         stream = io.BytesIO(self._content)
         self.opened.append(stream)
         return stream
 
-    def exists(self, checksum: str) -> bool:
+    def exists(self, checksum: str, *, extension: str = "pdf") -> bool:
         return True
 
 
@@ -153,8 +153,8 @@ class TrackingStorage(LocalStorageAdapter):
         self.opened: list[BinaryIO] = []
         self.requested_checksums: list[str] = []
 
-    def open_read(self, checksum: str) -> BinaryIO:
-        stream = super().open_read(checksum)
+    def open_read(self, checksum: str, *, extension: str = "pdf") -> BinaryIO:
+        stream = super().open_read(checksum, extension=extension)
         self.opened.append(stream)
         self.requested_checksums.append(checksum)
         return stream

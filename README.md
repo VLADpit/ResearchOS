@@ -129,6 +129,46 @@ Contract: `docs/translation_design.md`. The module lives entirely in
   status and paginated segments never expose processing tokens, leases, raw
   error text or provider secrets.
 
+### Task 07.4-V1 — Visual Assets foundation (implemented: persistence only)
+
+Contract: `docs/visual_assets_design.md` §4–§5, §13 (V1). The module lives in
+`documents/visuals/` and currently provides persistence foundations only —
+no extractor, service, worker or API yet:
+
+- Storage contract extended with an allowlisted physical extension
+  (`pdf`/`png`/`jpeg`, default `pdf`): `StorageAdapter.save(..., extension=...)`,
+  `open_read`/`exists` and `build_storage_key` stay fully backward
+  compatible for every existing PDF call site; keys remain derived only from
+  validated SHA-256 digests, so path traversal is impossible by construction.
+- Persistence: `VisualExtractionRun` (mutable worker lifecycle) +
+  `VisualAsset` (immutable append-only artifacts) tables
+  (migration `0010_create_visual_extraction_tables`), race-safe enqueue
+  dedupe via the `uq_visual_runs_active_dedupe` partial unique index, and
+  insert/read-only repositories. Captions, worker and API
+  are planned follow-up tasks (V4–V6).
+
+### Task 07.4-V2 — Embedded raster extraction (implemented: synchronous service)
+
+Contract: `docs/visual_assets_design.md` §6.1, §15 (V2). Extends
+`documents/visuals/` with the working extraction pipeline
+`PDF → pypdf discovery → Pillow normalization → StorageAdapter → VisualAsset`:
+
+- `EmbeddedRasterExtractor`: pypdf `page.images` discovery with per-item
+  error isolation, XObject-identity dedupe (`(idnum, generation)`; objects
+  without reliable identity are never merged), non-displayed images skipped
+  with warnings; no bbox is ever fabricated.
+- `ImageNormalizer`: format verified from decoded content (PNG/JPEG only),
+  canonical PNG storage (lossless, alpha-preserving), EXIF orientation
+  applied; configurable resource limits (source size, side/pixel caps,
+  normalized size, assets per run) with Pillow decompression-bomb protection
+  kept enabled and converted to controlled errors.
+- `VisualExtractionService.run_extraction`: synchronous, phased lifecycle
+  (claim transaction → blocking worker thread → token-guarded persist
+  transaction); per-image failures become run-level warnings, only
+  source/storage failures fail the run; re-runs append new runs.
+- Dependency added: Pillow 13.0.0 (required by pypdf image decoding).
+  No worker, polling or HTTP endpoints yet — planned task V6.
+
 ### Task 07.2 — Research Reader, Open Access acquisition & processing stages
 
 - Open Access acquisition (`src/researchos/documents/openaccess/`): candidate

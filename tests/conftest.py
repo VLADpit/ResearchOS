@@ -2,7 +2,7 @@ import asyncio
 import os
 import subprocess
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -22,6 +22,29 @@ os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost:
 
 from researchos.core.database import get_session  # noqa: E402
 from researchos.main import create_app  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _isolate_local_env_file() -> Iterator[None]:
+    """Keep the developer's local ``.env`` away from every test.
+
+    ``Settings.model_config`` points ``env_file`` at the repository-root
+    ``.env``, so a local development file (``DEBUG=true``,
+    ``WORKER_ENABLED=true``, ...) would silently override the defaults and
+    the explicit values the tests assert. The dotenv source is disabled for
+    the whole test session and the settings cache is reset around it.
+    Environment variables themselves are untouched: tests that need them
+    set them via ``monkeypatch``/``os.environ`` as before, and the user's
+    ``.env`` file is never modified or deleted.
+    """
+    from researchos.core.config import Settings, get_settings
+
+    original_env_file = Settings.model_config.get("env_file")
+    Settings.model_config["env_file"] = None
+    get_settings.cache_clear()
+    yield
+    Settings.model_config["env_file"] = original_env_file
+    get_settings.cache_clear()
 
 
 @pytest.fixture(scope="session")
@@ -138,6 +161,7 @@ async def pg_session(migrated_test_database: str) -> AsyncGenerator[AsyncSession
         await session.execute(
             text(
                 "TRUNCATE TABLE reading_position, paper_library_state, "
+                "visual_assets, visual_extraction_runs, "
                 "translated_segments, translation_runs, "
                 "structured_extractions, extraction_results, "
                 "documents, papers RESTART IDENTITY"

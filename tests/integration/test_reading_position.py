@@ -304,4 +304,6 @@ def test_reading_position_migration_is_reversible(migrated_test_database: str) -
     finally:
         _alembic(migrated_test_database, "upgrade", "head")
     current = _alembic_output(migrated_test_database, "current")
-    assert "0009_reading_position" in current.splitlines()[0]
+    # Head is the latest revision in the chain (0010 visual extraction
+    # tables sit on top of 0009); the upgrade must restore everything.
+    assert "0010_visual_assets" in current.splitlines()[0]

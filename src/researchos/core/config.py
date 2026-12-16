@@ -66,6 +66,15 @@ class Settings(BaseSettings):
     # worker stops polling before it is cancelled (its claim is then released
     # immediately instead of waiting for lease expiry).
     translation_worker_drain_timeout_seconds: float = Field(default=30.0, gt=0)
+    # Visual Assets embedded raster extraction limits (Task 07.4-V2). These
+    # bounds are frozen into every run's engine_params snapshot, so a stored
+    # run always records the exact limits its assets were produced under.
+    # Conservative defaults for a 16 GB RAM machine without a GPU.
+    visual_max_source_image_bytes: int = Field(default=25 * 1024 * 1024, gt=0)
+    visual_max_image_side_px: int = Field(default=4096, gt=0)
+    visual_max_image_pixels: int = Field(default=40_000_000, gt=0)
+    visual_max_normalized_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    visual_max_assets_per_run: int = Field(default=500, gt=0)
 
     model_config = {
         "env_file": ".env",

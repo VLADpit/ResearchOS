@@ -476,7 +476,15 @@ class TranslationService:
         Does not require a provider.
         """
         async with self._phase():
-            run = await self._session.get(TranslationRun, run_id)
+            # ``populate_existing`` forces a fresh read even when the run row
+            # is already in the session's identity map. Without it, an instance
+            # whose ``updated_at`` (a server-side ``onupdate`` column) was
+            # expired by an earlier bulk UPDATE in the same session would be
+            # returned with an expired attribute; serializing it outside the
+            # greenlet context would then trigger lazy IO and fail with
+            # MissingGreenlet. The fresh load keeps every attribute populated
+            # inside this awaited (greenlet) session call.
+            run = await self._session.get(TranslationRun, run_id, populate_existing=True)
             if run is None:
                 return None
             artifact = await self._session.get(StructuredExtraction, run.source_extraction_id)

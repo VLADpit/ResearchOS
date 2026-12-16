@@ -105,13 +105,13 @@ class FakeStorage:
     def __init__(self, content: bytes = PDF_CONTENT) -> None:
         self._content = content
 
-    def save(self, checksum: str, content: BinaryIO) -> str:
+    def save(self, checksum: str, content: BinaryIO, *, extension: str = "pdf") -> str:
         raise NotImplementedError("worker never writes to storage")
 
-    def open_read(self, checksum: str) -> BinaryIO:
+    def open_read(self, checksum: str, *, extension: str = "pdf") -> BinaryIO:
         return io.BytesIO(self._content)
 
-    def exists(self, checksum: str) -> bool:
+    def exists(self, checksum: str, *, extension: str = "pdf") -> bool:
         return True
 
 
