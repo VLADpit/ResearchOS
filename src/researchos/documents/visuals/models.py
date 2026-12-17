@@ -300,8 +300,15 @@ class VisualAsset(Base):
     # Heuristic confidence in [0, 1]; NULL means no determination, never
     # presented as ground truth. REAL matches the design contract §4.2.
     type_confidence: Mapped[float | None] = mapped_column(REAL, nullable=True)
-    # [x0, y0, x1, y1] in PDF points, unrotated page space, top-left origin;
-    # NULL when placement is unknown (V1 embedded rasters).
+    # Bounding box [x0, y0, x1, y1] in PDF points with a top-left origin.
+    # NULL when placement is unknown (V1/V2 embedded rasters never write it —
+    # coordinates are never fabricated). Task 07.4-V3 rendered regions store
+    # coordinates in the pdfplumber-native system: PDF points, top-left
+    # origin, absolute within the page's MediaBox and already rotated into the
+    # page's visible orientation; ``page_rotation`` records the source page
+    # rotation and the CropBox is recoverable from the immutable PDF bytes
+    # (design §16). No stored row ever carried a bbox before V3, so no data
+    # changed meaning.
     bbox: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
     # Stored rotation of the source page (0/90/180/270) for reproducible
     # crops; NULL when the extractor did not record it.

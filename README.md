@@ -169,6 +169,35 @@ Contract: `docs/visual_assets_design.md` §6.1, §15 (V2). Extends
 - Dependency added: Pillow 13.0.0 (required by pypdf image decoding).
   No worker, polling or HTTP endpoints yet — planned task V6.
 
+### Task 07.4-V3 — PDF geometry & region rendering (implemented: synchronous service)
+
+Contract: `docs/visual_assets_design.md` §6.2, §16 (V3). Extends
+`documents/visuals/` with the pipeline
+`PDF → pdfplumber geometric analysis → candidate regions → validation → pypdfium2 rendering → PNG → StorageAdapter → VisualAsset`:
+
+- `RegionDetector` (pdfplumber): deterministic single-pass greedy clustering
+  of `rects`/`lines`/`curves`/`images` into candidate visual regions with
+  false-positive filters (page decoration rules, tiny/page-filling/text-
+  dominant regions, duplicate merging, embedded-image geometry already
+  covered by V2). A candidate is never a semantic claim (no plot/chart/
+  diagram classification).
+- Coordinates: PDF points, top-left origin, absolute within the MediaBox and
+  already rotated into the page's visible orientation (pdfplumber-native);
+  the CropBox is recorded per candidate and is recoverable from the immutable
+  PDF. Rendering converts them to pypdfium2 crop margins without mixing
+  coordinate systems.
+- `RegionRenderer` (pypdfium2): deterministic region crop rendering to
+  canonical PNG (default 150 DPI, capped at 300 DPI), bounded output side/
+  pixel/size limits checked before rendering, per-region error isolation,
+  all PDFium handles closed.
+- `RegionExtractionService.run_region_extraction`: separate synchronous run
+  type (`extractor_name="pdfplumber-regions"`) from the V2 embedded runs;
+  same phased transaction discipline; per-region failures are partial
+  warnings; re-runs append new runs (append-only, deterministic checksums).
+- Dependencies added: pdfplumber 0.11.11 (MIT) and pypdfium2 5.15.2
+  (Apache-2.0 OR BSD-3-Clause; bundled PDFium binaries carry their own
+  licenses). No worker, polling or HTTP endpoints yet — planned task V6.
+
 ### Task 07.2 — Research Reader, Open Access acquisition & processing stages
 
 - Open Access acquisition (`src/researchos/documents/openaccess/`): candidate

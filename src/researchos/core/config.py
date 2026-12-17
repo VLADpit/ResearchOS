@@ -75,6 +75,38 @@ class Settings(BaseSettings):
     visual_max_image_pixels: int = Field(default=40_000_000, gt=0)
     visual_max_normalized_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
     visual_max_assets_per_run: int = Field(default=500, gt=0)
+    # Visual Assets geometric region detection and rendering limits
+    # (Task 07.4-V3). Frozen into every region run's engine_params snapshot.
+    # Every detection threshold and rendering bound is configurable here;
+    # no threshold is hardcoded inside the detector or renderer.
+    # Maximum number of pages analyzed in one region run.
+    visual_region_max_pages: int = Field(default=200, ge=1)
+    # Maximum geometric objects (rects/lines/curves/images) analyzed per page.
+    visual_region_max_objects_per_page: int = Field(default=1500, ge=1)
+    # Maximum detected region candidates kept per page and per run.
+    visual_region_max_candidates_per_page: int = Field(default=20, ge=1)
+    visual_region_max_candidates_per_run: int = Field(default=200, ge=1)
+    # Minimum region area (PDF points squared) and maximum region area as a
+    # fraction of the visible page area.
+    visual_region_min_area_pt2: float = Field(default=900.0, gt=0)
+    visual_region_max_area_fraction: float = Field(default=0.85, gt=0, le=1)
+    # Clustering gap: objects within this distance are grouped together.
+    visual_region_cluster_gap_pt: float = Field(default=6.0, gt=0)
+    # Chars-coverage ratio above which a candidate is treated as a text block.
+    visual_region_text_dominance_threshold: float = Field(default=0.35, gt=0, le=1)
+    # Overlap ratio above which a candidate is a duplicate of a kept one.
+    visual_region_overlap_threshold: float = Field(default=0.6, gt=0, le=1)
+    # Thin-object detection: a line/thin rect spanning this fraction of the
+    # page with a thickness at most this many points is page decoration.
+    visual_region_rule_thickness_pt: float = Field(default=2.0, gt=0)
+    visual_region_rule_span_fraction: float = Field(default=0.9, gt=0, le=1)
+    # Rendering: DPI used for region crops and the hard DPI ceiling.
+    visual_region_render_dpi: int = Field(default=150, ge=1)
+    visual_region_max_dpi: int = Field(default=300, ge=1)
+    # Output bounds for rendered region PNGs.
+    visual_region_max_side_px: int = Field(default=4096, ge=1)
+    visual_region_max_pixels: int = Field(default=40_000_000, ge=1)
+    visual_region_max_png_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
 
     model_config = {
         "env_file": ".env",

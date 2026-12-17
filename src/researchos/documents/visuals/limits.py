@@ -61,3 +61,101 @@ class ExtractionLimits:
             "max_normalized_bytes": self.max_normalized_bytes,
             "max_assets_per_run": self.max_assets_per_run,
         }
+
+
+@dataclass(frozen=True, slots=True)
+class RegionExtractionLimits:
+    """All configurable bounds of one geometric region extraction run.
+
+    Detection thresholds and rendering bounds are kept apart so each engine
+    records exactly the rules it ran under (design ``docs/visual_assets_design.md``
+    §16). Every value is frozen into the run's ``engine_params`` snapshot.
+
+    Detection bounds:
+
+    - ``max_pages`` / ``max_objects_per_page``: analysis work budget per run
+      and per page.
+    - ``max_candidates_per_page`` / ``max_candidates_per_run``: candidate
+      budget; exceeding it stops keeping new candidates with a warning instead
+      of unbounded work.
+    - ``min_area_pt2`` / ``max_area_fraction``: reject specks and page-filling
+      regions.
+    - ``cluster_gap_pt``: proximity used to group drawing objects.
+    - ``text_dominance_threshold``: chars coverage above which a candidate is
+      treated as a text block instead of a visual region.
+    - ``overlap_threshold``: overlap ratio above which a candidate is a
+      duplicate of an already kept one.
+    - ``rule_thickness_pt`` / ``rule_span_fraction``: page-decoration rules
+      (thin objects spanning nearly the whole page).
+
+    Rendering bounds:
+
+    - ``render_dpi`` / ``max_dpi``: crop resolution and hard DPI ceiling.
+    - ``max_side_px`` / ``max_pixels``: output dimension bounds checked before
+      rendering (a crop can never exceed the visible page area at that scale).
+    - ``max_png_bytes``: hard cap on the encoded PNG size.
+    """
+
+    max_pages: int = 200
+    max_objects_per_page: int = 1500
+    max_candidates_per_page: int = 20
+    max_candidates_per_run: int = 200
+    min_area_pt2: float = 900.0
+    max_area_fraction: float = 0.85
+    cluster_gap_pt: float = 6.0
+    text_dominance_threshold: float = 0.35
+    overlap_threshold: float = 0.6
+    rule_thickness_pt: float = 2.0
+    rule_span_fraction: float = 0.9
+    render_dpi: int = 150
+    max_dpi: int = 300
+    max_side_px: int = 4096
+    max_pixels: int = 40_000_000
+    max_png_bytes: int = 10 * 1024 * 1024
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> RegionExtractionLimits:
+        """Build limits from the application settings (single source of truth)."""
+        return cls(
+            max_pages=settings.visual_region_max_pages,
+            max_objects_per_page=settings.visual_region_max_objects_per_page,
+            max_candidates_per_page=settings.visual_region_max_candidates_per_page,
+            max_candidates_per_run=settings.visual_region_max_candidates_per_run,
+            min_area_pt2=settings.visual_region_min_area_pt2,
+            max_area_fraction=settings.visual_region_max_area_fraction,
+            cluster_gap_pt=settings.visual_region_cluster_gap_pt,
+            text_dominance_threshold=settings.visual_region_text_dominance_threshold,
+            overlap_threshold=settings.visual_region_overlap_threshold,
+            rule_thickness_pt=settings.visual_region_rule_thickness_pt,
+            rule_span_fraction=settings.visual_region_rule_span_fraction,
+            render_dpi=settings.visual_region_render_dpi,
+            max_dpi=settings.visual_region_max_dpi,
+            max_side_px=settings.visual_region_max_side_px,
+            max_pixels=settings.visual_region_max_pixels,
+            max_png_bytes=settings.visual_region_max_png_bytes,
+        )
+
+    def to_engine_params(self) -> dict[str, Any]:
+        """Render the JSON-safe frozen engine-params snapshot for persistence.
+
+        Only plain data crosses into JSONB: the snapshot is hashed into
+        ``engine_params_sha256`` and is part of the run dedupe key (§4.1).
+        """
+        return {
+            "max_pages": self.max_pages,
+            "max_objects_per_page": self.max_objects_per_page,
+            "max_candidates_per_page": self.max_candidates_per_page,
+            "max_candidates_per_run": self.max_candidates_per_run,
+            "min_area_pt2": self.min_area_pt2,
+            "max_area_fraction": self.max_area_fraction,
+            "cluster_gap_pt": self.cluster_gap_pt,
+            "text_dominance_threshold": self.text_dominance_threshold,
+            "overlap_threshold": self.overlap_threshold,
+            "rule_thickness_pt": self.rule_thickness_pt,
+            "rule_span_fraction": self.rule_span_fraction,
+            "render_dpi": self.render_dpi,
+            "max_dpi": self.max_dpi,
+            "max_side_px": self.max_side_px,
+            "max_pixels": self.max_pixels,
+            "max_png_bytes": self.max_png_bytes,
+        }

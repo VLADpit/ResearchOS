@@ -21,7 +21,7 @@ from ..extraction import EncryptedPdfError, InvalidPdfError, PdfReadError  # noq
 
 
 class AssetFailureCode(StrEnum):
-    """Stable codes for per-image normalization failures.
+    """Stable codes for per-item failures (image normalization, region rendering).
 
     Each code becomes a run-level warning entry; none of them fails the run.
     """
@@ -33,6 +33,11 @@ class AssetFailureCode(StrEnum):
     PIXEL_LIMIT_EXCEEDED = "pixel_limit_exceeded"
     DECOMPRESSION_BOMB = "decompression_bomb"
     NORMALIZED_TOO_LARGE = "normalized_too_large"
+    # Task 07.4-V3: per-region rendering failures (partial, never fatal).
+    REGION_BBOX_INVALID = "region_bbox_invalid"
+    REGION_RENDER_FAILED = "region_render_failed"
+    REGION_RENDER_LIMITS_EXCEEDED = "region_render_limits_exceeded"
+    REGION_OUTPUT_TOO_LARGE = "region_output_too_large"
 
 
 class RunErrorCode(StrEnum):
@@ -45,6 +50,8 @@ class RunErrorCode(StrEnum):
     PDF_INVALID = "pdf_invalid"
     PDF_ENCRYPTED = "pdf_encrypted"
     PDF_READ_FAILED = "pdf_read_failed"
+    # Task 07.4-V3: the PDF could not be opened by the rendering engine.
+    PDF_RENDER_FAILED = "pdf_render_failed"
     STORAGE_OBJECT_MISSING = "storage_object_missing"
     STORAGE_CHECKSUM_MISMATCH = "storage_checksum_mismatch"
     STORAGE_ERROR = "storage_error"

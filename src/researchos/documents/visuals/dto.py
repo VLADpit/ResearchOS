@@ -87,3 +87,115 @@ class NormalizedRasterImage:
     mime_type: str
     extension: str
     warnings: tuple[str, ...] = ()
+
+
+# ---------------------------------------------------------------------------
+# Task 07.4-V3: geometric region detection and rendering DTOs.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RegionPageGeometry:
+    """Coordinate-system metadata of the page a region candidate belongs to.
+
+    All values are in the pdfplumber coordinate system: PDF points (1 pt =
+    1/72 inch), top-left origin, coordinates absolute within the page's
+    MediaBox and **already rotated** into the page's visible orientation
+    (verified against pdfplumber 0.11.11: ``page.rects``/``page.cropbox`` on a
+    ``/Rotate 90`` page report rotated dimensions and rotated coordinates).
+
+    Attributes:
+        page_number: 1-based page number (backend-wide convention).
+        cropbox: ``(x0, top, x1, bottom)`` of the visible crop area in the
+            same coordinate system; equals the MediaBox extent when no
+            explicit CropBox is set.
+        rotation: stored page rotation (0/90/180/270).
+        width: visible (post-crop, post-rotation) page width in points.
+        height: visible (post-crop, post-rotation) page height in points.
+    """
+
+    page_number: int
+    cropbox: tuple[float, float, float, float]
+    rotation: int
+    width: float
+    height: float
+
+
+@dataclass(frozen=True, slots=True)
+class RegionCandidate:
+    """One candidate visual region discovered by geometric analysis (V3).
+
+    A candidate is **not** an assertion that the region is a figure: no
+    semantic classification exists in V3. ``bbox`` is
+    ``(x0, top, x1, bottom)`` in the pdfplumber system documented on
+    :class:`RegionPageGeometry` — never mixed with renderer coordinates.
+    """
+
+    page_number: int
+    bbox: tuple[float, float, float, float]
+    width: float
+    height: float
+    area: float
+    detection_method: str
+    geometry_sources: tuple[str, ...]
+    algorithm_id: str
+    object_count: int
+    page_geometry: RegionPageGeometry
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RegionDetectionStats:
+    """Candidate funnel counts of one detection pass.
+
+    ``candidates_found`` counts every cluster formed before filtering;
+    ``candidates_filtered`` how many clusters were dropped; ``candidates_kept``
+    how many candidates are returned.
+    """
+
+    candidates_found: int
+    candidates_filtered: int
+    candidates_kept: int
+
+
+@dataclass(frozen=True, slots=True)
+class RegionDetectionDTO:
+    """Complete geometric detection outcome for one PDF document.
+
+    ``candidates`` are deterministically ordered by (page, top, x0, x1,
+    bottom). Partial per-page failures never abort the whole document: they
+    surface as stable warning codes.
+    """
+
+    candidates: tuple[RegionCandidate, ...]
+    warnings: tuple[RasterWarningDTO, ...]
+    stats: RegionDetectionStats
+
+
+@dataclass(frozen=True, slots=True)
+class RenderedRegionDTO:
+    """One successfully rendered region ready for storage (canonical PNG).
+
+    ``content`` is the deterministic PNG encoding of the rendered crop; the
+    checksum identifies the exact bytes stored through the ``StorageAdapter``.
+    """
+
+    content: bytes
+    content_sha256: str
+    pixel_width: int
+    pixel_height: int
+    mime_type: str
+    extension: str
+
+
+@dataclass(frozen=True, slots=True)
+class RegionRenderOutcome:
+    """Per-candidate rendering result: success payload or a stable failure.
+
+    Exactly one of ``rendered`` / ``failure_code`` is set; a failed region is
+    always a partial outcome and never aborts the remaining regions.
+    """
+
+    candidate: RegionCandidate
+    rendered: RenderedRegionDTO | None
+    failure_code: str | None

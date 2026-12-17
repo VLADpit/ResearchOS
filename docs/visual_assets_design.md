@@ -966,3 +966,163 @@ warning — never an uncontrolled error.
 - `asset_type` is always `unknown`/`default`: no classifier exists (V4+).
 - Caption association, grouping, tables, rendering — all planned (§6.2–§6.3,
   §7), not implemented.
+## 16. V3 implementation status (Task 07.4-V3 — implemented)
+
+Status: **implemented** for geometric region detection and region rendering
+(Stack B). This section documents what actually exists after Task 07.4-V3;
+everything else marked "planned" remains a future task (§13 V4–V8).
+
+### 16.1 What is implemented
+
+- `documents/visuals/region_detector.py` — `RegionDetector`
+  (`extractor_name="pdfplumber-regions"`, `extractor_version="0.3.0"`):
+  pdfplumber geometry analysis (`rects`, `lines`, `curves`, `images`, `chars`),
+  deterministic clustering and false-positive filtering. PDF-opening failures
+  reuse the existing `documents.extraction` engine errors; encrypted PDFs are
+  detected through pdfplumber's `PdfminerException` wrapping.
+- `documents/visuals/region_renderer.py` — `RegionRenderer`
+  (`renderer_name="pypdfium2"`): per-candidate crop rendering to deterministic
+  canonical PNG; one `PdfDocument` opened per run, every bitmap/document
+  handle closed, per-region error isolation.
+- `documents/visuals/region_service.py` — `RegionExtractionService.
+  run_region_extraction`: a separate synchronous run type from the V2
+  embedded runs (one run has exactly one extractor identity; the "both
+  extraction kinds" mode is therefore two independent runs over the same
+  source extraction). Phase discipline identical to V2: claim transaction →
+  no-transaction worker thread (detection + rendering + storage writes) →
+### 16.2 Detection algorithm (as implemented)
+
+1. Per page: collect every non-degenerate geometric object with its bbox and
+   source kind; drop single-point objects; thin objects spanning ≥ 90% of the
+   page with ≤ 2 pt thickness are page decoration
+   (`page_decoration_skipped`). The per-page object budget truncates the
+   sorted object list with `region_object_limit_reached`.
+2. Clustering: objects sorted by `(top, x0)`; single-pass greedy
+   agglomeration — an object joins the first cluster whose bbox expanded by
+   `cluster_gap_pt` (default 6 pt) intersects it, otherwise it opens a new
+   cluster. Nearby lines/curves/rects of one drawing become one cluster;
+   individual objects are never candidates on their own.
+3. Cluster filtering, in order: area `< min_area_pt2` (`region_too_small`);
+   area `> max_area_fraction × page area` (`region_page_filling`); chars
+   coverage `> text_dominance_threshold` (`region_text_dominant`); cluster
+   geometry matching an embedded image placement with IoU ≥ 0.9
+   (`embedded_image_region_skipped` — V2 already extracts those bytes);
+   clusters mostly lying inside an already kept candidate are merged into it
+   (`duplicate_region_merged`) instead of being dropped, so nested drawing
+   evidence is preserved.
+4. Budgets: `max_candidates_per_page` (`page_candidate_limit_reached`) and
+   `max_candidates_per_run` (`candidate_limit_reached`).
+5. Candidates are deterministically ordered by `(page, top, x0, x1, bottom)`;
+   the service assigns per-page ordinals in that order.
+
+Single-member non-image clusters are kept but flagged `sparse_region`: a lone
+rect or line is weak evidence. **No semantic classification exists** — a
+### 16.3 Coordinate system (decision D12)
+
+| Property | Value |
+|---|---|
+| Units | PDF points (1 pt = 1/72 inch) |
+| Origin | top-left, y down |
+| Reference box | absolute within the page's **MediaBox** (pdfplumber-native; verified against installed pdfplumber 0.11.11: object coordinates are not shifted by an inner CropBox) |
+| Rotation | coordinates are **already rotated** into the page's visible orientation (verified: a `/Rotate 90` page reports swapped dimensions and rotated bboxes); `page_rotation` is stored per asset |
+| CropBox | recorded per candidate (in the same coordinate system) and recoverable from the immutable PDF; not stored per asset — the reproducibility recipe (PDF bytes + page + bbox + rotation + DPI + engine version) stays complete because the CropBox is a deterministic function of the PDF |
+| Pre/post-rotation mixing | impossible by construction: both the stored bbox and the renderer input live in the visible (rotated) space |
+
+Note: design §8 originally proposed storing bboxes in *unrotated* space. V3
+stores the pdfplumber-native **visible-space** coordinates instead: they map
+1:1 to the rendered PNG (crop fidelity), require no lossy coordinate
+conversion, and match the task recommendation "relative to the visible page
+area". No V1/V2 row ever stored a bbox, so no existing semantics changed.
+
+### 16.4 Rendering and coordinate conversion (as implemented)
+
+Verified against installed pypdfium2 5.15.2 source: `PdfPage.render(crop=...)`
+cuts *margins* `(left, bottom, right, top)` off the rendered bitmap **after**
+page rotation, and the rendered canvas equals the visible (CropBox, rotated)
+page size. Because candidate bboxes and the recorded CropBox share the same
+coordinate system, the conversion is a direct subtraction — no rotation math:
+
+```text
+left   = x0 - cropbox.x0
+bottom = cropbox.bottom - y1
+right  = cropbox.x1 - x1
+top    = y0 - cropbox.top
+```
+### 16.5 Parameters and resource limits (configurable, frozen per run)
+
+| Setting | Default | Enforced at |
+|---|---|---|
+| `VISUAL_REGION_MAX_PAGES` | 200 | page analysis loop |
+| `VISUAL_REGION_MAX_OBJECTS_PER_PAGE` | 1500 | object collection |
+| `VISUAL_REGION_MAX_CANDIDATES_PER_PAGE` | 20 | candidate keeping |
+| `VISUAL_REGION_MAX_CANDIDATES_PER_RUN` | 200 | candidate keeping |
+| `VISUAL_REGION_MIN_AREA_PT2` | 900 | cluster filtering |
+| `VISUAL_REGION_MAX_AREA_FRACTION` | 0.85 | cluster filtering |
+| `VISUAL_REGION_CLUSTER_GAP_PT` | 6.0 | clustering |
+| `VISUAL_REGION_TEXT_DOMINANCE_THRESHOLD` | 0.35 | cluster filtering |
+| `VISUAL_REGION_OVERLAP_THRESHOLD` | 0.6 | duplicate merging |
+| `VISUAL_REGION_RULE_THICKNESS_PT` / `..._RULE_SPAN_FRACTION` | 2.0 / 0.9 | decoration detection |
+| `VISUAL_REGION_RENDER_DPI` | 150 | rendering |
+| `VISUAL_REGION_MAX_DPI` | 300 | rendering |
+| `VISUAL_REGION_MAX_SIDE_PX` / `..._MAX_PIXELS` | 4096 / 40 000 000 | bounds checked before rendering and after |
+| `VISUAL_REGION_MAX_PNG_BYTES` | 10 MiB | encoded output |
+
+All of them are frozen into the run's `engine_params` snapshot together with
+the detector identity (`pdfplumber-regions/0.3.0`) and the renderer identity
+(`pypdfium2` + package version + DPI). There is **no per-region wall-clock
+timeout**: a native PDFium call cannot be interrupted from Python
+reliably, so per-region work is bounded through the deterministic size
+bounds above instead (documented limitation).
+
+### 16.6 Provenance and persistence (as implemented)
+
+Per rendered-region asset: `page_number` (1-based), `bbox` (2-decimal rounded
+visible-space points), `page_rotation`, `method="rendered_region"`,
+`asset_type="unknown"`/`type_source="default"`, PNG MIME/canonical storage
+key/`content_sha256`/`file_size_bytes`, `pixel_width`/`pixel_height`, and
+candidate warnings (e.g. `sparse_region`). Per run: `source_extraction_id`
++ `input_sha256` (text version binding), `document.sha256` (PDF version
+binding), `engine_params` (limits + detector + renderer recipe),
+`asset_count`, and a `region_run_stats` warnings entry recording
+`candidates_found` / `candidates_filtered` / `regions_rendered` /
+`render_failures`. Per-region detection details (method, geometry sources,
+object count, algorithm id) live on the candidate DTO; only the run-level
+algorithm identity is persisted, since V3 runs use exactly one detector
+version.
+
+Run-level funnel counts are persisted as an informational `warnings` entry —
+the run schema has no dedicated stats columns and none were added (no
+migration). Orphan files between a storage write and the persist transaction
+are possible and left in place, consistent with the content-addressed
+storage design (§4.5, D9): nothing is ever deleted automatically.
+
+### 16.7 Known limitations of the implemented V3
+
+- Synchronous invocation only: no worker, no polling, no lease recovery, no
+  API routes, no frontend (tasks V6/V7).
+- Detection is heuristic: tables inside ruling grids may surface as
+  `rect_contour` candidates (table extraction is task V5); decorative
+  graphics that form compact clusters are indistinguishable from figures and
+  are kept with warnings rather than filtered with false confidence.
+- No semantic classification, captions, grouping or OCR (tasks V4+).
+- pdfplumber is pure Python and slow on large documents; the page/object/
+  candidate budgets bound the work.
+- `pypdfium2` ships no type stubs; the mypy configuration treats it as an
+  untyped external boundary (recorded override in `pyproject.toml`).
+- PDFium binaries bundled in the pypdfium2 wheels carry their own license
+  terms (BSD-3-Clause for the default pdfium-binaries build); license
+  notifications must be included in any distributed build.
+
+The bbox is clamped into the CropBox before conversion; a clamp leaving
+< 1 pt of extent is `region_bbox_invalid`. Only the cropped bitmap is
+allocated (PDFium creates it at the post-crop size), so memory is bounded by
+the output size, not the page size. Output is deterministic: same PDF + same
+engine version + same params → byte-identical PNG (verified in tests,
+including the append-only re-run scenario).
+candidate never claims to be a plot/chart/diagram; `asset_type` stays
+`unknown`/`default`.
+  token-guarded persist transaction.
+- V2 code, models, repositories and migration are unchanged. The `VisualAsset.
+  bbox` column comment now documents the V3 coordinate semantics explicitly;
+  no stored row ever carried a bbox before V3, so no data changed meaning and
+  no migration was required.
