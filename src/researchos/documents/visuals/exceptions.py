@@ -56,6 +56,13 @@ class RunErrorCode(StrEnum):
     STORAGE_CHECKSUM_MISMATCH = "storage_checksum_mismatch"
     STORAGE_ERROR = "storage_error"
     VISUAL_EXTRACTION_UNEXPECTED = "visual_extraction_unexpected"
+    # Task 07.4-V6 (worker): the run's frozen extractor identity cannot be
+    # resolved in the current build (exact name/version mismatch or an
+    # unparseable engine-params snapshot) — non-retryable.
+    EXTRACTOR_UNAVAILABLE = "extractor_unavailable"
+    # Task 07.4-V6 (worker): an attempt was abandoned by lease expiry or
+    # graceful shutdown and the attempts budget is exhausted — terminal.
+    VISUAL_INTERRUPTED = "visual_interrupted"
 
 
 class VisualExtractionError(Exception):

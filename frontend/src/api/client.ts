@@ -49,6 +49,15 @@ function resolveBaseUrl(): string {
 
 const API_PREFIX = '/api/v1';
 
+/**
+ * Full URL for an API path using the same origin resolution as `apiRequest`.
+ * Needed by non-JSON consumers (e.g. visual asset content fetched as a Blob
+ * for Tauri-safe `blob:` URLs instead of a cross-origin `<img src>`).
+ */
+export function apiUrl(path: string): string {
+  return `${resolveBaseUrl()}${API_PREFIX}${path}`;
+}
+
 /** Stable Russian messages for the backend status codes used by this API. */
 const STATUS_MESSAGES: Readonly<Record<number, string>> = {
   404: 'Запрашиваемый ресурс не найден.',

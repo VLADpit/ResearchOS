@@ -1,12 +1,35 @@
 # ResearchOS Visual Assets Extraction — Design Contract
 
-Status: **audit-only design document (Task 07.4-A)**. No code, migrations,
-dependencies, frontend, Tauri or `.env` changes are part of this task. Date:
-2026-12-16. Base: branch `main`, HEAD `8cd3a1e` ("Reading Position
-Persistence"). All library capability claims below were verified against the
-installed pypdf 7.3.1 source (`.venv/Lib/site-packages/pypdf/`) and the
-official documentation of the candidate libraries (PyMuPDF, pdfplumber,
-pypdfium2) at the time of writing.
+Status: **living design contract, aligned with the implementation by Task
+07.4-V6**. Implemented: V1 (persistence foundation), V2 (embedded raster
+extraction), V3 (geometric region detection + rendering) — §15–§16 — and V6
+(persistent worker + REST API) — §17. Planned and **not** implemented:
+captioning (V4), tables (V5), Reader integration (V7), visual benchmark
+(V8). The Task 07.4-A audit of 2026-12-16 (branch `main`, HEAD `8cd3a1e`
+"Reading Position Persistence") is preserved in §1–§14 as the historical
+decision record; its library-capability claims were verified against the
+installed pypdf 7.3.1 source and the official documentation of the candidate
+libraries (PyMuPDF, pdfplumber, pypdfium2) at the time of writing.
+
+Current-state summary — what V1–V3 actually provide today:
+
+- **V1**: persistence foundation — `VisualExtractionRun` + `VisualAsset`
+  models, migration `0010`, repositories — and the `StorageAdapter`
+  extension with an allowlisted physical extension (§5 Option 1,
+  implemented).
+- **V2**: discovery and storage of **embedded raster images** via pypdf +
+  Pillow (§15) — method `embedded_raster`, always `bbox = NULL`.
+- **V3**: **geometric detection and region rendering** via pdfplumber +
+  pypdfium2 (§16) — method `rendered_region`, bbox in visible-space points.
+- V2 and V3 are **different extraction methods** and may legitimately
+  produce different results for the same PDF (see §16.7); the "both kinds"
+  mode is two independent runs over one source extraction.
+- Since task V6, runs are executed asynchronously by the persistent
+  `VisualExtractionWorker` when `VISUAL_WORKER_ENABLED=true`, and are
+  enqueued/retrieved through the REST API (§17). Reader integration (V7) is
+  still absent. A completed `VisualExtractionRun` never means "all visual
+  material was extracted automatically" — it records only that the one run's
+  extractor kind, under its frozen engine params, ran to completion.
 
 ## 1. Current architecture
 
@@ -65,6 +88,11 @@ pdfminer.six, Pillow or NumPy is installed. `pypdf` image support requires
 the optional extra `pypdf[image]` (Pillow): `pypdf/_page.py` raises
 `ImportError("pillow is required to do image extraction...")` whenever image
 decoding is attempted.
+
+> Historical note (Task 07.4-V3.1): this section records the dependency state
+> at audit time. Pillow was added for V2 (§15) and pdfplumber + pdfminer-six +
+> pypdfium2 for V3 (§16); the currently locked versions and licenses are
+> listed in §16.8. PyMuPDF and NumPy remain uninstalled.
 
 ### 1.5 What pypdf 7.3.1 can and cannot do for images (verified in source)
 
@@ -547,6 +575,13 @@ Explicit decisions (each with justification):
 | Artifact ↔ version binding | `VisualExtractionRun.source_extraction_id` + `input_sha256` binds the run to a concrete extraction (text) version; `document.sha256` binds it to a concrete PDF version | satisfies "asset tied to a concrete processing version, not only to the document" |
 | Placement unknown | `bbox = NULL` is a valid, explicit state (V1 embedded rasters) | the honest representation; never fake a bbox to satisfy a NOT NULL |
 
+Superseded in part by V3 (decision D12, §16.3): the *Rotation handling* row
+above was the original design proposal. The implemented V3 stores bboxes in
+the **visible (rotated) page space** instead — pdfplumber-native coordinates
+that map 1:1 to the rendered PNG. No V1/V2 row ever stored a bbox, so no
+existing semantics changed; the unrotated-space rationale above remains valid
+for any future extractor that cannot recover rotation.
+
 Asset ↔ structured artifact link: when caption provenance resolves to
 `(section_id, paragraph_index)` inside the referenced structuring artifact,
 the Reader can place the asset inline; resolution is best-effort and nullable
@@ -585,10 +620,7 @@ Public schemas never expose `storage_key`, absolute paths, engine internals
 or raw exception text. The "latest completed run" is computed as
 `status='completed'` ordered by `completed` transition time / `created_at
 DESC, id DESC` — no `is_current` flag (project convention).
-  "start_offset": 4310, "end_offset": 4695,
-  "raw_text": "Figure 3: …verbatim…",
-  "section_id": "…",          // when resolvable against the structured
-  "paragraph_index": 2,       // artifact coordinates (nullable)
+
 ## 10. Reader UX
 
 Principles: visual assets are **independent of the reading mode** (they come
@@ -956,8 +988,8 @@ warning — never an uncontrolled error.
 
 ### 15.6 Known limitations of the implemented V2
 
-- Synchronous invocation only: no worker/polling/lease-recovery (task V6),
-  no API routes (task V6), no frontend (task V7).
+- Synchronous invocation only *as of task V2*; the persistent worker and the
+  API arrived with task V6 (§17). No frontend (task V7).
 - No bbox/placement, no reading-order guarantee beyond page order
   (pypdf limitation — §1.5).
 - Exotic codecs (JPX/JBIG2/CCITT) surface only as warning codes: pypdf
@@ -990,6 +1022,12 @@ everything else marked "planned" remains a future task (§13 V4–V8).
   extraction kinds" mode is therefore two independent runs over the same
   source extraction). Phase discipline identical to V2: claim transaction →
   no-transaction worker thread (detection + rendering + storage writes) →
+  token-guarded persist transaction.
+- V2 code, models, repositories and migration are unchanged. The `VisualAsset.
+  bbox` column comment now documents the V3 coordinate semantics explicitly;
+  no stored row ever carried a bbox before V3, so no data changed meaning and
+  no migration was required.
+
 ### 16.2 Detection algorithm (as implemented)
 
 1. Per page: collect every non-degenerate geometric object with its bbox and
@@ -1017,6 +1055,9 @@ everything else marked "planned" remains a future task (§13 V4–V8).
 
 Single-member non-image clusters are kept but flagged `sparse_region`: a lone
 rect or line is weak evidence. **No semantic classification exists** — a
+candidate never claims to be a plot/chart/diagram; `asset_type` stays
+`unknown`/`default`.
+
 ### 16.3 Coordinate system (decision D12)
 
 | Property | Value |
@@ -1034,6 +1075,38 @@ stores the pdfplumber-native **visible-space** coordinates instead: they map
 conversion, and match the task recommendation "relative to the visible page
 area". No V1/V2 row ever stored a bbox, so no existing semantics changed.
 
+#### 16.3.1 Public bbox coordinate contract (fixed by Task 07.4-V3.1)
+
+The public contract of `VisualAsset.bbox` for `method="rendered_region"`
+rows — verified against `region_detector.py`, `region_renderer.py`,
+`region_service.py` and the coordinate tests
+(`test_visuals_region_detector.py`, `test_visuals_region_renderer.py`):
+
+| Item | Contract |
+|---|---|
+| Units | PDF points (1 pt = 1/72 inch); never pixels |
+| Origin | top-left, y grows downward |
+| Space | the page's **visible orientation**: coordinates are already rotated by the stored page `/Rotate` value (pdfplumber-native) |
+| Reference box | absolute within the page's **MediaBox** (pdfplumber 0.11.x does not shift object coordinates by an inner CropBox); a bbox may therefore extend beyond the CropBox |
+| CropBox relation | the CropBox bounds the visible area: rendering clamps the bbox into it (a partially visible region renders the clamped part, a bbox fully outside is `region_bbox_invalid`); the CropBox is a deterministic function of the immutable PDF bytes |
+| Coordinate order | `[x0, y0, x1, y1]` with `x0 < x1` and `y0 < y1` (JSONB array as persisted; the in-memory `RegionCandidate.bbox` uses the same order as `(x0, top, x1, bottom)`) |
+| Rounding | the persisted bbox is rounded to 2 decimal places (`round(value, 2)` in `region_service`); detection and rendering itself operate on full-precision coordinates |
+| PDFium correspondence | the rendered PNG is exactly the PDFium crop of the **full-precision, clamped** bbox: margins `(x0 - crop.x0, crop.bottom - y1, crop.x1 - x1, y0 - crop.top)` are cut off after rotation (§16.4); the stored rounded bbox therefore matches the rendered crop within ±0.005 pt |
+| `page_rotation` | the stored source page `/Rotate` value (0/90/180/270, CHECK-enforced), recorded so consumers can reconstruct the visible orientation; it is metadata only — the bbox itself is already in rotated space and must not be rotated again |
+| Test-confirmed tolerances | detection: `pytest.approx(abs=1.0)` point against PDF-spec-derived expectations (`top = mediabox_height - y`), including the exact `/Rotate` mappings 90°: `(x, top) → (H - top, x)`, 180°: `(W - x, H - top)`, 270°: `(top, W - x)`; rendering: `±2 px` against `size = pts × dpi / 72` (PDFium ceiling rounding of crop margins per side) |
+
+Coordinate spaces that must never be mixed:
+
+- **pdfplumber space** (detection input and `bbox` output): the space
+  documented above (points, top-left, MediaBox-absolute, rotated);
+- **PDFium space**: crop margins are *distances from the CropBox edges* in
+  points, applied after rotation and scaled internally by `dpi / 72`;
+- **source PDF space**: unrotated MediaBox/CropBox user-space coordinates
+  (y up) — never surfaced by this module;
+- **PNG pixel space**: bitmap pixels = points × dpi/72 rounded by the
+  renderer; pixels are persisted only as the `pixel_width`/`pixel_height`
+  totals, never as bbox values.
+
 ### 16.4 Rendering and coordinate conversion (as implemented)
 
 Verified against installed pypdfium2 5.15.2 source: `PdfPage.render(crop=...)`
@@ -1048,6 +1121,14 @@ bottom = cropbox.bottom - y1
 right  = cropbox.x1 - x1
 top    = y0 - cropbox.top
 ```
+
+The bbox is clamped into the CropBox before conversion; a clamp leaving
+< 1 pt of extent is `region_bbox_invalid`. Only the cropped bitmap is
+allocated (PDFium creates it at the post-crop size), so memory is bounded by
+the output size, not the page size. Output is deterministic: same PDF + same
+engine version + same params → byte-identical PNG (verified in tests,
+including the append-only re-run scenario).
+
 ### 16.5 Parameters and resource limits (configurable, frozen per run)
 
 | Setting | Default | Enforced at |
@@ -1096,10 +1177,29 @@ migration). Orphan files between a storage write and the persist transaction
 are possible and left in place, consistent with the content-addressed
 storage design (§4.5, D9): nothing is ever deleted automatically.
 
+What is **not** persisted per asset (exists only in the in-memory
+`RegionCandidate`/`RegionPageGeometry` DTOs during the run): the MediaBox,
+the CropBox, the visible page width/height, and per-candidate detection
+details (`detection_method`, `geometry_sources`, `object_count`,
+per-candidate `algorithm_id`). Only the run-level detector identity is
+persisted (`extractor_name`/`extractor_version` + `engine_params`), which is
+sufficient today because one V3 run uses exactly one detector version. The
+reproducibility recipe stays complete regardless: PDF bytes
+(`documents.sha256_checksum`) + page number + bbox + rotation + DPI + engine
+version determine the CropBox and every rendered byte.
+
+Minimal contract proposal for a future API (no schema change in this task):
+asset responses should expose `page_number`, `bbox`, `page_rotation` plus a
+derivation note that the CropBox/page size are recovered deterministically
+from the stored PDF via the run's `engine_params` recipe; if geometry ever
+must be queryable without the original PDF at hand, the natural extension is
+a per-asset `geometry` JSONB column (`{cropbox, mediabox, page_width,
+page_height}`) added by a dedicated migration with its own approval.
+
 ### 16.7 Known limitations of the implemented V3
 
-- Synchronous invocation only: no worker, no polling, no lease recovery, no
-  API routes, no frontend (tasks V6/V7).
+- Synchronous invocation only *as of task V3*; the persistent worker and the
+  API arrived with task V6 (§17). No frontend (task V7).
 - Detection is heuristic: tables inside ruling grids may surface as
   `rect_contour` candidates (table extraction is task V5); decorative
   graphics that form compact clusters are indistinguishable from figures and
@@ -1111,18 +1211,159 @@ storage design (§4.5, D9): nothing is ever deleted automatically.
   untyped external boundary (recorded override in `pyproject.toml`).
 - PDFium binaries bundled in the pypdfium2 wheels carry their own license
   terms (BSD-3-Clause for the default pdfium-binaries build); license
-  notifications must be included in any distributed build.
+  notifications must be included in any distributed build (see §16.8).
+- Detection is a greedy single-pass agglomeration over objects sorted by
+  `(top, x0)`: each object joins the *first* intersecting cluster, so the
+  result depends on the processing order. It is deterministic for a given
+  input, but deterministic ≠ optimal — a different order can split or merge
+  regions differently.
+- False regions and missed illustrations are both possible: decorative
+  clusters are kept with warnings rather than filtered with false confidence,
+  and visual content without vector or `image` objects (e.g. figures drawn
+  purely as shading patterns) is invisible to the detector and simply not
+  reported.
+- There is no guarantee that one candidate corresponds to one scientific
+  figure: panels, plots overlapping caption text and multi-part figures can
+  split or merge arbitrarily; caption-based grouping (V4) is not implemented.
+- The V2 embedded-raster and V3 rendered-region methods can produce different
+  results for the same PDF: V2 stores original encoder bytes with no
+  placement, V3 stores rendered crops with visible-space bboxes; neither
+  result set is a subset of the other.
+- There is no per-region wall-clock timeout (§16.5): a pathological page is
+  bounded only by the deterministic object/candidate/size budgets.
+- No adjudicated-gold benchmark exists yet (task V8): every quality statement
+  about the detector rests on synthetic fixtures, not on a measured corpus.
 
-The bbox is clamped into the CropBox before conversion; a clamp leaving
-< 1 pt of extent is `region_bbox_invalid`. Only the cropped bitmap is
-allocated (PDFium creates it at the post-crop size), so memory is bounded by
-the output size, not the page size. Output is deterministic: same PDF + same
-engine version + same params → byte-identical PNG (verified in tests,
-including the append-only re-run scenario).
-candidate never claims to be a plot/chart/diagram; `asset_type` stays
-`unknown`/`default`.
-  token-guarded persist transaction.
-- V2 code, models, repositories and migration are unchanged. The `VisualAsset.
-  bbox` column comment now documents the V3 coordinate semantics explicitly;
-  no stored row ever carried a bbox before V3, so no data changed meaning and
-  no migration was required.
+### 16.8 Installed versions and licenses (verified against `pyproject.toml`
+and `uv.lock`, Task 07.4-V3.1)
+
+| Package | Locked version | License | Distribution note |
+|---|---|---|---|
+| `pypdf` | 7.3.1 | BSD-3-Clause | notice in source/documentation copies |
+| `pdfplumber` | 0.11.11 | MIT | notice only |
+| `pdfminer-six` (pdfplumber dependency) | 20260107 | MIT | notice only |
+| `pypdfium2` | 5.15.2 | Apache-2.0 OR BSD-3-Clause | license of the Python bindings |
+| PDFium binaries bundled in `pypdfium2` wheels | per wheel | BSD-3-Clause (default `pdfium-binaries` build) | embedded third-party binaries: any distributed build must ship their license notices |
+| `Pillow` | 13.0.0 | MIT-CMU (Pillow License) | notice only |
+
+No dependency version or license was changed by this task.
+
+## 17. V6 implementation status (Task 07.4-V6 — worker + API, implemented)
+
+Status: **implemented**. This section documents what actually exists after
+Task 07.4-V6 on top of the unchanged V2/V3 algorithms; captioning (V4),
+tables (V5), Reader integration (V7) and the visual benchmark (V8) remain
+planned.
+
+### 17.1 What is implemented
+
+- `documents/visuals/worker.py` — `VisualExtractionWorker`: a persistent
+  PostgreSQL-backed worker cloning the `DocumentProcessingWorker` structure
+  (bounded-concurrency dispatch, recovery, drain) with the
+  `TranslationWorker` heartbeat semantics. No message broker; PostgreSQL is
+  the single source of truth.
+- `documents/visuals/query_service.py` — `VisualQueryService`: read-only,
+  `(document_id, ...)`-scoped retrieval of runs, paginated assets, asset
+  metadata and stored content (missing physical object → `None` → stable
+  404; other storage failures → the centralized 503 handler).
+- `documents/visuals/router.py` + `schemas.py` — the REST contract of §17.4;
+  public schemas never expose `processing_token`, `lease_expires_at`,
+  `error_message`, engine-param hashes, `input_sha256` or `storage_key`, and
+  never fabricate a completion percentage (real `status` + persisted
+  counters + stable warning entries only).
+- Service integration entry points (algorithms unchanged):
+  `VisualExtractionService.enqueue_extraction` /
+  `RegionExtractionService.enqueue_region_extraction` (race-safe enqueue
+  without claiming) and `process_claimed_run` on both services (worker
+  entry for an already-claimed run). The historical synchronous
+  `run_extraction` / `run_region_extraction` are re-expressed through the
+  same phases.
+- Repository worker primitives mirroring `TranslationRepository`:
+  `list_claimable_run_ids`, `recover_expired_leases`, `release_claim`,
+  `reschedule_failed_run` (every transition a single token-guarded
+  conditional UPDATE).
+- New stable run error codes: `extractor_unavailable` (non-retryable — the
+  run's frozen extractor identity cannot be resolved in the current build)
+  and `visual_interrupted` (terminal abandonment by lease expiry/shutdown at
+  the attempts budget).
+- Configuration `VISUAL_WORKER_*` (default disabled, `max_concurrency=1` so
+  native PDFium/Pillow work stays single-threaded per process) validated
+  with `heartbeat_interval < lease_duration`; `.env.example` updated
+  (`.env` untouched).
+- **No migration**: the `0010` schema fully supports the lifecycle
+  (`status`/`processing_token`/`lease_expires_at`/`attempts`/`warnings`).
+### 17.2 Dispatcher and engine resolution
+
+A claimed run carries its frozen `(extractor_name, extractor_version)` and
+`engine_params`. Resolution is exact: `pypdf-embedded/0.2.0` →
+`VisualExtractionService`, `pdfplumber-regions/0.3.0` →
+`RegionExtractionService`. The run executes under the limits **recorded at
+enqueue time** (`ExtractionLimits.from_engine_params` /
+`RegionExtractionLimits.from_engine_params`), never under newer settings —
+the persisted `engine_params` stays the truthful recipe of the produced
+assets. An unknown identity or an unparseable snapshot fails the run with
+`extractor_unavailable` (mirroring the translation worker's provider
+resolution). V2 and V3 are never merged into one extractor; one run always
+has exactly one extractor identity.
+
+### 17.3 Transaction boundaries, lease and fencing
+
+- Phase A (claim), heartbeat renewals, recovery, reschedule and release each
+  run in their own short transaction that commits immediately; sessions are
+  never shared across tasks.
+- Phase B (detection/extraction/normalization/rendering/storage) runs in
+  `asyncio.to_thread` with **no open transaction** (unchanged from V2/V3).
+- Phase C (asset insert + `complete_run`) is one token-guarded transaction:
+  a stale attempt whose lease expired or whose token was replaced matches
+  zero rows and persists nothing. Orphan files between a storage write and a
+  fenced-out persist are never deleted automatically (§4.5/D9).
+- Heartbeat failure (zero-row renewal or DB error) abandons the attempt: the
+  process task is cancelled and the worker stops treating itself as owner.
+- Retry policy: `attempts` increments once per successful claim; retryable
+  codes `{storage_error, pdf_read_failed, visual_extraction_unexpected}`
+  requeue the run (`failed` → `pending`, error fields kept as the requeue
+  reason) while `attempts < max_attempts`; everything else stays `failed`.
+  Requeue/resume is a full re-run: assets are append-only and each attempt
+  persists at most one Phase C transaction.
+
+### 17.4 API contract (mounted under `/api/v1/documents`)
+
+```text
+POST /{document_id}/extractions/{extraction_id}/visual-runs/embedded-raster
+     -- enqueue one V2 run; 202 created / 200 reused active run (§4.1 dedupe)
+POST /{document_id}/extractions/{extraction_id}/visual-runs/rendered-region
+     -- enqueue one V3 run; same 202/200 semantics, separate dedupe key
+GET  /{document_id}/visual-runs
+     -- run history, newest first (id DESC); 404 unknown document
+GET  /{document_id}/visual-runs/{run_id}
+     -- one run; 404 when foreign or missing
+GET  /{document_id}/visual-runs/{run_id}/assets?page=&per_page=
+     -- paginated assets (page ≥ 1, per_page 1..100) in the deterministic
+     -- reading order (§4.2); 404 when the run is foreign or missing
+GET  /{document_id}/visual-assets/{asset_id}
+     -- asset metadata incl. the bbox coordinate contract (§16.3.1)
+GET  /{document_id}/visual-assets/{asset_id}/content
+     -- stored bytes with the persisted Content-Type; 404 for a foreign
+     -- asset or a missing physical object; other storage failures → 503
+```
+
+Error mapping: `VisualDocumentNotFoundError` → 404,
+`VisualSourceExtractionMismatchError` → 404 (indistinguishable from a
+missing document/extraction so ownership never leaks),
+`VisualRunConflictError` → 409. The public `bbox` contract is documented in
+`documents/visuals/schemas.py` and §16.3.1; the CropBox/MediaBox remain
+**not persisted** — geometry is recovered deterministically from the stored
+PDF via the run's `engine_params` recipe (the §16.6 proposal stands).
+
+### 17.5 Known limitations of the implemented V6
+
+- Worker disabled by default; enqueued runs stay `pending` until it is
+  enabled. The synchronous service paths remain available for scripts/tests.
+- No Reader integration, no frontend gallery (task V7).
+- Resume is a full re-run of the attempt (no per-asset resume): an attempt
+  cancelled mid-Phase-B redoes the whole document scan on the next claim.
+- `max_concurrency > 1` would run PDFium renders concurrently across
+  documents; the default of 1 avoids that (PDFium is documented as not
+  thread-safe).
+- Orphan content-addressed objects from fenced-out attempts accumulate as
+  documented (§4.5/D9): nothing is deleted automatically.

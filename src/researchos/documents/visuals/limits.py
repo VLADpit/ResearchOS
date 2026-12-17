@@ -11,6 +11,7 @@ second, independent layer (it is never disabled globally).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -61,6 +62,25 @@ class ExtractionLimits:
             "max_normalized_bytes": self.max_normalized_bytes,
             "max_assets_per_run": self.max_assets_per_run,
         }
+
+    @classmethod
+    def from_engine_params(cls, params: Mapping[str, Any]) -> ExtractionLimits:
+        """Rebuild the exact limits of an enqueued run from its frozen snapshot.
+
+        The worker executes a claimed run under the limits recorded at enqueue
+        time — never under newer application settings — so the persisted
+        ``engine_params`` stays the truthful recipe of the produced assets
+        (design §4.1/§15). Missing or invalid values raise ``KeyError`` /
+        ``TypeError`` / ``ValueError``; the caller treats that as an
+        unresolvable engine identity, not a settings problem.
+        """
+        return cls(
+            max_source_image_bytes=int(params["max_source_image_bytes"]),
+            max_image_side_px=int(params["max_image_side_px"]),
+            max_image_pixels=int(params["max_image_pixels"]),
+            max_normalized_bytes=int(params["max_normalized_bytes"]),
+            max_assets_per_run=int(params["max_assets_per_run"]),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,3 +179,33 @@ class RegionExtractionLimits:
             "max_pixels": self.max_pixels,
             "max_png_bytes": self.max_png_bytes,
         }
+
+    @classmethod
+    def from_engine_params(cls, params: Mapping[str, Any]) -> RegionExtractionLimits:
+        """Rebuild the exact limits of an enqueued region run from its snapshot.
+
+        Parses the nested ``limits`` section of the region engine-params
+        snapshot (design §16.5). The worker runs a claimed region run under
+        these recorded bounds, never under newer settings. Missing or invalid
+        values raise ``KeyError`` / ``TypeError`` / ``ValueError``; the caller
+        treats that as an unresolvable engine identity.
+        """
+        section = params["limits"]
+        return cls(
+            max_pages=int(section["max_pages"]),
+            max_objects_per_page=int(section["max_objects_per_page"]),
+            max_candidates_per_page=int(section["max_candidates_per_page"]),
+            max_candidates_per_run=int(section["max_candidates_per_run"]),
+            min_area_pt2=float(section["min_area_pt2"]),
+            max_area_fraction=float(section["max_area_fraction"]),
+            cluster_gap_pt=float(section["cluster_gap_pt"]),
+            text_dominance_threshold=float(section["text_dominance_threshold"]),
+            overlap_threshold=float(section["overlap_threshold"]),
+            rule_thickness_pt=float(section["rule_thickness_pt"]),
+            rule_span_fraction=float(section["rule_span_fraction"]),
+            render_dpi=int(section["render_dpi"]),
+            max_dpi=int(section["max_dpi"]),
+            max_side_px=int(section["max_side_px"]),
+            max_pixels=int(section["max_pixels"]),
+            max_png_bytes=int(section["max_png_bytes"]),
+        )

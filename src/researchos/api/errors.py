@@ -47,6 +47,11 @@ from researchos.documents.translation.exceptions import (
     SourceArtifactNotFoundError,
     TranslationRunNotFoundError,
 )
+from researchos.documents.visuals.exceptions import (
+    VisualDocumentNotFoundError,
+    VisualRunConflictError,
+    VisualSourceExtractionMismatchError,
+)
 from researchos.papers.service import ServiceValidationError
 from researchos.providers.openalex import (
     ProviderAuthError,
@@ -98,6 +103,7 @@ _DOCUMENT_NOT_REPROCESSABLE_DETAIL = (
 _READING_POSITION_INVALID_DETAIL = (
     "Invalid reading position for the referenced structured extraction."
 )
+_VISUAL_RUN_CONFLICT_DETAIL = "Visual extraction run is currently owned by another attempt."
 
 
 def _log_domain_error(source: str, exc: BaseException) -> None:
@@ -494,6 +500,50 @@ def handle_invalid_reading_position_error(
     )
 
 
+def handle_visual_document_not_found_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map the visuals-domain :class:`VisualDocumentNotFoundError` to HTTP 404."""
+    _log_domain_error("Visual document not found error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": _DOCUMENT_NOT_FOUND_DETAIL},
+    )
+
+
+def handle_visual_source_extraction_mismatch_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`VisualSourceExtractionMismatchError` to HTTP 404.
+
+    A missing or foreign extraction result (and a missing document in the
+    same chain) is reported identically so ownership never leaks.
+    """
+    _log_domain_error("Visual source extraction mismatch error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": _EXTRACTION_RESULT_NOT_FOUND_DETAIL},
+    )
+
+
+def handle_visual_run_conflict_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`VisualRunConflictError` to HTTP 409.
+
+    The synchronous run path reports an actively owned run as a conflict;
+    worker ownership internals (token, lease) are never exposed.
+    """
+    _log_domain_error("Visual run conflict error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": _VISUAL_RUN_CONFLICT_DETAIL},
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register all domain exception handlers on the application."""
     app.add_exception_handler(ServiceValidationError, handle_service_validation_error)
@@ -539,3 +589,8 @@ def register_exception_handlers(app: FastAPI) -> None:
         StructuredExtractionNotFoundError, handle_structured_extraction_not_found_error
     )
     app.add_exception_handler(InvalidReadingPositionError, handle_invalid_reading_position_error)
+    app.add_exception_handler(VisualDocumentNotFoundError, handle_visual_document_not_found_error)
+    app.add_exception_handler(
+        VisualSourceExtractionMismatchError, handle_visual_source_extraction_mismatch_error
+    )
+    app.add_exception_handler(VisualRunConflictError, handle_visual_run_conflict_error)

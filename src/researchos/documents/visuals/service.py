@@ -1,10 +1,19 @@
-"""Application service coordinating one synchronous visual extraction run.
+"""Application service coordinating one visual extraction run.
 
-Task 07.4-V2 scope: embedded raster extraction only — no worker, no polling,
-no lease recovery and no HTTP route yet. **The service runs extraction
-synchronously** (the whole document scan + normalization + storage write
-happens inside one call); the future worker (design §13 V6) will claim runs
-and invoke this same service interface.
+Task 07.4-V2 scope: embedded raster extraction. Task 07.4-V6 added the two
+integration entry points on top of the unchanged extraction algorithm:
+
+- :meth:`VisualExtractionService.enqueue_extraction` — the API path: it
+  validates the sources and race-safe enqueues a ``pending`` run **without
+  claiming it**; the persistent worker
+  (:class:`~researchos.documents.visuals.worker.VisualExtractionWorker`)
+  claims and processes it asynchronously.
+- :meth:`VisualExtractionService.process_claimed_run` — the worker path: it
+  processes a run the worker already claimed with its ownership token.
+
+:meth:`VisualExtractionService.run_extraction` keeps the historical
+synchronous behaviour (enqueue + claim + process in one call) and is now
+expressed through the same two phases.
 
 Transaction discipline mirrors ``DocumentProcessingService``: no database
 transaction stays open while blocking file I/O, PDF parsing or image
@@ -12,8 +21,9 @@ decoding happens.
 
 - Phase A (short transaction): load the Document and the source ExtractionResult
   (validated to belong to the document), enqueue the run via race-safe
-  ``create_or_reuse_active`` and atomically claim it with a unique ownership
-  token. The transaction closes before any storage access.
+  ``create_or_reuse_active`` and (synchronous path only) atomically claim it
+  with a unique ownership token. The transaction closes before any storage
+  access.
 - Phase B (no transaction, worker thread): open the stored PDF, discover
   images, normalize each one and store normalized payloads through the
   ``StorageAdapter`` — all inside one ``asyncio.to_thread`` call. Per-image
@@ -47,6 +57,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from researchos.core.config import get_settings
 from researchos.documents.extraction import EncryptedPdfError, InvalidPdfError, PdfReadError
+from researchos.documents.models import Document
 from researchos.documents.repository import DocumentRepository, ExtractionResultRepository
 from researchos.documents.storage import (
     ChecksumMismatchError,
@@ -96,6 +107,34 @@ class VisualExtractionOutcome:
 
     run_id: int
     created: bool
+    asset_count: int
+    warnings: tuple[dict[str, Any], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class VisualRunEnqueueOutcome:
+    """Typed result of an API enqueue (Task 07.4-V6).
+
+    ``created`` is True exactly when this call inserted a new ``pending``
+    run; False when an identical active run was reused (the dedupe contract
+    of §4.1). The run is never claimed here: the persistent worker owns the
+    claim/lease lifecycle.
+    """
+
+    run_id: int
+    created: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimedRunOutcome:
+    """Typed result of one already-claimed run attempt (worker entry point).
+
+    Returned by :meth:`VisualExtractionService.process_claimed_run` and its
+    V3 counterpart; the funnel/statistics details of a V3 run stay inside
+    :class:`RegionExtractionOutcome` for the synchronous path.
+    """
+
+    run_id: int
     asset_count: int
     warnings: tuple[dict[str, Any], ...]
 
@@ -204,6 +243,102 @@ class VisualExtractionService:
             document_id, source_extraction_id, token
         )
 
+        outcome = await self._process_claimed(run_id, token, checksum)
+        return VisualExtractionOutcome(
+            run_id=run_id,
+            created=created,
+            asset_count=outcome.asset_count,
+            warnings=outcome.warnings,
+        )
+
+    async def enqueue_extraction(
+        self, document_id: int, source_extraction_id: int
+    ) -> VisualRunEnqueueOutcome:
+        """API entry point (Task 07.4-V6): enqueue a ``pending`` run without claiming.
+
+        Validates the document/extraction scope and race-safe enqueues the
+        run through ``create_or_reuse_active``: identical parameters reuse
+        the existing active run (the §4.1 dedupe contract). The persistent
+        worker claims and processes the run asynchronously; nothing blocking
+        happens inside this call.
+
+        Raises:
+            VisualDocumentNotFoundError: no document with *document_id*.
+            VisualSourceExtractionMismatchError: the source extraction does
+                not exist or belongs to another document.
+        """
+        async with self._session.begin():
+            run_input, _document = await self._validated_run_input(
+                document_id, source_extraction_id
+            )
+            run, created = await self._runs.create_or_reuse_active(run_input)
+            return VisualRunEnqueueOutcome(run_id=run.id, created=created)
+
+    async def process_claimed_run(self, run_id: int, token: str) -> ClaimedRunOutcome:
+        """Worker entry point (Task 07.4-V6): process an already-claimed run.
+
+        Expects the run to be ``processing`` and owned by *token* (claimed
+        via :meth:`VisualExtractionRunRepository.claim_run`). The blocking
+        phase runs in a worker thread with no open transaction; asset
+        insertion and ``complete_run`` form one token-guarded transaction, so
+        an attempt whose lease was lost or whose token was replaced persists
+        nothing.
+
+        Raises:
+            VisualDocumentNotFoundError: the run or its document vanished.
+            VisualRunConflictError: ownership was lost during the attempt.
+            VisualExtractionFailedError: fatal source/storage failure; the
+                ``failed`` status and stable error fields were recorded.
+        """
+        checksum = await self._load_document_checksum(run_id)
+        return await self._process_claimed(run_id, token, checksum)
+
+    async def _load_document_checksum(self, run_id: int) -> str:
+        """Resolve the run's stored PDF checksum in one short read transaction."""
+        async with self._session.begin():
+            run = await self._runs.get_by_id(run_id)
+            if run is None:
+                raise VisualDocumentNotFoundError(f"visual run {run_id} does not exist")
+            document = await self._documents.get_by_id(run.document_id)
+            if document is None:
+                raise VisualDocumentNotFoundError(
+                    f"document {run.document_id} of visual run {run_id} does not exist"
+                )
+            return document.sha256_checksum
+
+    async def _validated_run_input(
+        self, document_id: int, source_extraction_id: int
+    ) -> tuple[VisualExtractionRunInput, Document]:
+        """Phase A validation shared by enqueue and enqueue-and-claim paths.
+
+        Must run inside the caller's transaction. Returns the run input plus
+        the owning document (its checksum is the Phase B storage identity).
+        """
+        document = await self._documents.get_by_id(document_id)
+        if document is None:
+            raise VisualDocumentNotFoundError(f"document {document_id} does not exist")
+        extraction = await self._extraction_results.get_by_id_and_document_id(
+            document_id, source_extraction_id
+        )
+        if extraction is None:
+            raise VisualSourceExtractionMismatchError(
+                f"extraction {source_extraction_id} does not belong to document {document_id}"
+            )
+        limits_params = self._limits.to_engine_params()
+        run_input = VisualExtractionRunInput(
+            document_id=document_id,
+            source_extraction_id=source_extraction_id,
+            extractor_name=EXTRACTOR_NAME,
+            extractor_version=EXTRACTOR_VERSION,
+            input_sha256=compute_input_sha256(pages_from_extraction(extraction)),
+            engine_params_sha256=_canonical_sha256(limits_params),
+            page_count=extraction.page_count,
+            engine_params=limits_params,
+        )
+        return run_input, document
+
+    async def _process_claimed(self, run_id: int, token: str, checksum: str) -> ClaimedRunOutcome:
+        """Phases B+C for an already-claimed run (shared by both entry points)."""
         try:
             work = await asyncio.to_thread(self._discover_normalize_store, checksum)
         except Exception as exc:
@@ -224,9 +359,8 @@ class VisualExtractionService:
                     f"visual run {run_id} ownership was lost during extraction"
                 )
 
-        return VisualExtractionOutcome(
+        return ClaimedRunOutcome(
             run_id=run_id,
-            created=created,
             asset_count=len(work.assets),
             warnings=work.run_warnings,
         )
@@ -240,28 +374,7 @@ class VisualExtractionService:
         closed before any blocking work happens.
         """
         async with self._session.begin():
-            document = await self._documents.get_by_id(document_id)
-            if document is None:
-                raise VisualDocumentNotFoundError(f"document {document_id} does not exist")
-            extraction = await self._extraction_results.get_by_id_and_document_id(
-                document_id, source_extraction_id
-            )
-            if extraction is None:
-                raise VisualSourceExtractionMismatchError(
-                    f"extraction {source_extraction_id} does not belong to document {document_id}"
-                )
-
-            limits_params = self._limits.to_engine_params()
-            run_input = VisualExtractionRunInput(
-                document_id=document_id,
-                source_extraction_id=source_extraction_id,
-                extractor_name=EXTRACTOR_NAME,
-                extractor_version=EXTRACTOR_VERSION,
-                input_sha256=compute_input_sha256(pages_from_extraction(extraction)),
-                engine_params_sha256=_canonical_sha256(limits_params),
-                page_count=extraction.page_count,
-                engine_params=limits_params,
-            )
+            run_input, document = await self._validated_run_input(document_id, source_extraction_id)
             run, created = await self._runs.create_or_reuse_active(run_input)
             claimed = await self._runs.claim_run(
                 run.id,
@@ -356,6 +469,8 @@ class VisualExtractionService:
 
 
 __all__ = [
+    "ClaimedRunOutcome",
     "VisualExtractionOutcome",
     "VisualExtractionService",
+    "VisualRunEnqueueOutcome",
 ]

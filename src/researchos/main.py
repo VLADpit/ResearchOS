@@ -18,6 +18,8 @@ from .documents.structuring import HeuristicSegmenter
 from .documents.translation import TranslationWorker
 from .documents.translation.providers import resolve_provider
 from .documents.translation.router import translation_router
+from .documents.visuals.router import visual_router
+from .documents.visuals.worker import VisualExtractionWorker
 from .health.router import router as health_router
 from .papers.router import router as papers_router
 from .providers.openalex import OpenAlexProvider
@@ -70,6 +72,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         await translation_worker.start()
         app.state.translation_worker = translation_worker
+    # Optional persistent visual extraction worker: exactly one loop per
+    # application instance, started only when explicitly enabled and always
+    # stopped before the engine is disposed.
+    visual_worker: VisualExtractionWorker | None = None
+    if settings.visual_worker_enabled:
+        visual_worker = VisualExtractionWorker(
+            session_factory=async_session_maker,
+            storage=app.state.storage,
+            poll_interval_seconds=settings.visual_worker_poll_interval_seconds,
+            max_concurrency=settings.visual_worker_max_concurrency,
+            lease_duration_seconds=settings.visual_worker_lease_duration_seconds,
+            heartbeat_interval_seconds=settings.visual_worker_heartbeat_interval_seconds,
+            max_attempts=settings.visual_worker_max_attempts,
+            drain_timeout_seconds=settings.visual_worker_drain_timeout_seconds,
+        )
+        await visual_worker.start()
+        app.state.visual_worker = visual_worker
     try:
         await init_db()
         yield
@@ -84,9 +103,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await translation_worker.stop()
             finally:
                 try:
-                    await provider.aclose()
+                    if visual_worker is not None:
+                        await visual_worker.stop()
                 finally:
-                    await dispose_db()
+                    try:
+                        await provider.aclose()
+                    finally:
+                        await dispose_db()
 
 
 def create_app() -> FastAPI:
@@ -108,6 +131,7 @@ def create_app() -> FastAPI:
     api_v1.include_router(openaccess_router, prefix="/papers", tags=["open-access"])
     api_v1.include_router(documents_router, prefix="/documents", tags=["documents"])
     api_v1.include_router(translation_router, prefix="/documents", tags=["translation"])
+    api_v1.include_router(visual_router, prefix="/documents", tags=["visual-assets"])
     api_v1.include_router(workspace_router, prefix="/papers", tags=["workspace"])
     app.include_router(api_v1)
 

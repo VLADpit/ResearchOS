@@ -325,6 +325,104 @@ export interface TranslatedSegmentListResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Visual Assets (Task 07.4-V7; mirrors `researchos.documents.visuals.schemas`)
+// ---------------------------------------------------------------------------
+
+export type VisualExtractionRunStatus = 'pending' | 'processing' | 'completed' | 'failed';
+
+/** Extraction method of one stored asset; V2 = embedded raster, V3 = rendered region. */
+export type VisualAssetMethod = 'embedded_raster' | 'rendered_region';
+
+export type VisualAssetType =
+  | 'figure'
+  | 'plot'
+  | 'chart'
+  | 'diagram'
+  | 'photograph'
+  | 'table'
+  | 'equation_image'
+  | 'unknown';
+
+export type VisualAssetTypeSource = 'default' | 'caption_label' | 'heuristic' | 'manual';
+
+/** Stable warning entry (codes only); informational entries may carry extra counters. */
+export interface VisualWarningJson {
+  code: string;
+  page_number: number | null;
+  count: number | null;
+  [key: string]: unknown;
+}
+
+export interface VisualRun {
+  id: number;
+  document_id: number;
+  source_extraction_id: number;
+  extractor_name: string;
+  extractor_version: string;
+  status: VisualExtractionRunStatus;
+  attempts: number;
+  page_count: number;
+  asset_count: number;
+  error_code: string | null;
+  warnings: VisualWarningJson[];
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Response envelope of the two enqueue endpoints (202 created / 200 reused). */
+export interface VisualEnqueueResponse {
+  run: VisualRun;
+  created: boolean;
+}
+
+export interface VisualRunListResponse {
+  items: VisualRun[];
+  total: number;
+}
+
+export interface VisualAsset {
+  id: number;
+  run_id: number;
+  page_number: number;
+  ordinal: number;
+  method: VisualAssetMethod;
+  asset_type: VisualAssetType;
+  type_source: VisualAssetTypeSource;
+  type_confidence: number | null;
+  /**
+   * [x0, y0, x1, y1] in PDF points (top-left origin, visible orientation,
+   * MediaBox-absolute); always null for embedded_raster assets — placement
+   * is never fabricated (design §16.3.1).
+   */
+  bbox: number[] | null;
+  page_rotation: number | null;
+  pixel_width: number | null;
+  pixel_height: number | null;
+  mime_type: string;
+  file_size_bytes: number;
+  content_sha256: string;
+  source_xref: number | null;
+  caption_text: string | null;
+  caption_number: number | null;
+  caption_kind: string | null;
+  caption_confidence: number | null;
+  caption_position: string | null;
+  caption_provenance: Record<string, unknown> | null;
+  group_key: string | null;
+  ambiguity_flags: string[];
+  warnings: VisualWarningJson[];
+  created_at: string;
+}
+
+export interface VisualAssetListResponse {
+  items: VisualAsset[];
+  total: number;
+  page: number;
+  per_page: number;
+}
+
+// ---------------------------------------------------------------------------
 // Generic error envelope (FastAPI `detail`)
 // ---------------------------------------------------------------------------
 

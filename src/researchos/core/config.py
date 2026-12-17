@@ -107,6 +107,28 @@ class Settings(BaseSettings):
     visual_region_max_side_px: int = Field(default=4096, ge=1)
     visual_region_max_pixels: int = Field(default=40_000_000, ge=1)
     visual_region_max_png_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    # Visual Assets worker (Task 07.4-V6): persistent PostgreSQL-backed
+    # worker processing visual extraction runs. Disabled by default with the
+    # same default-off posture as WORKER_ENABLED/TRANSLATION_WORKER_ENABLED.
+    visual_worker_enabled: bool = False
+    # Seconds between worker polling passes over the ``pending`` queue (also
+    # the bounded backoff between automatic retry attempts).
+    visual_worker_poll_interval_seconds: float = Field(default=5.0, gt=0)
+    # Maximum number of simultaneously running visual extraction attempts.
+    # The default of 1 serializes runs, keeping native PDFium/Pillow work
+    # single-threaded per process (PDFium is documented as not thread-safe).
+    visual_worker_max_concurrency: int = Field(default=1, ge=1)
+    # Lifetime of a claimed run's lease; renewed by the heartbeat.
+    visual_worker_lease_duration_seconds: float = Field(default=60.0, gt=0)
+    # Lease renewal interval; must be smaller than the lease duration so a
+    # single slow heartbeat cannot turn into an unwanted recovery.
+    visual_worker_heartbeat_interval_seconds: float = Field(default=20.0, gt=0)
+    # Maximum automatic attempts per run (claim-based retries).
+    visual_worker_max_attempts: int = Field(default=3, ge=1)
+    # Graceful shutdown: seconds an active attempt may keep running after the
+    # worker stops polling before it is cancelled (its claim is then released
+    # immediately instead of waiting for lease expiry).
+    visual_worker_drain_timeout_seconds: float = Field(default=30.0, gt=0)
 
     model_config = {
         "env_file": ".env",
@@ -124,6 +146,19 @@ class Settings(BaseSettings):
             raise ValueError(
                 "TRANSLATION_WORKER_HEARTBEAT_INTERVAL_SECONDS must be smaller "
                 "than TRANSLATION_WORKER_LEASE_DURATION_SECONDS"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_visual_worker_intervals(self) -> "Settings":
+        """The visual worker heartbeat must renew the lease well before expiry."""
+        if (
+            self.visual_worker_heartbeat_interval_seconds
+            >= self.visual_worker_lease_duration_seconds
+        ):
+            raise ValueError(
+                "VISUAL_WORKER_HEARTBEAT_INTERVAL_SECONDS must be smaller "
+                "than VISUAL_WORKER_LEASE_DURATION_SECONDS"
             )
         return self
 

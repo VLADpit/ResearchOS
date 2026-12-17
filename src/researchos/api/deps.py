@@ -23,6 +23,9 @@ from researchos.documents.storage.base import StorageAdapter
 from researchos.documents.structuring import HeuristicSegmenter, StructuringService
 from researchos.documents.translation.providers import OpenAICompatibleTranslationProvider
 from researchos.documents.translation.service import TranslationService
+from researchos.documents.visuals.query_service import VisualQueryService
+from researchos.documents.visuals.region_service import RegionExtractionService
+from researchos.documents.visuals.service import VisualExtractionService
 from researchos.papers.service import PaperService
 from researchos.providers.base import PaperProvider
 from researchos.workspace.service import (
@@ -38,11 +41,14 @@ __all__ = [
     "get_paper_service",
     "get_provider",
     "get_reading_position_service",
+    "get_region_extraction_service",
     "get_session",
     "get_storage",
     "get_structuring_service",
     "get_translation_enqueue_service",
     "get_translation_service",
+    "get_visual_extraction_service",
+    "get_visual_query_service",
     "get_workspace_service",
 ]
 
@@ -160,3 +166,40 @@ async def get_reading_position_service(
 ) -> AsyncIterator[ReadingPositionService]:
     """Build a :class:`ReadingPositionService` bound to the request session."""
     yield ReadingPositionService(session)
+
+
+def get_visual_extraction_service(
+    request: Request,
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> VisualExtractionService:
+    """Build the V2 embedded-raster service bound to the request session.
+
+    Used only for run enqueue: the service validates the scope and inserts/
+    reuses a ``pending`` run inside its own short transaction. Extraction
+    itself is executed by the persistent worker, never inside this request.
+    """
+    return VisualExtractionService(session, get_storage(request))
+
+
+def get_region_extraction_service(
+    request: Request,
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> RegionExtractionService:
+    """Build the V3 region service bound to the request session (enqueue only).
+
+    Same enqueue-only contract as :func:`get_visual_extraction_service`, for
+    the separate ``pdfplumber-regions`` run kind.
+    """
+    return RegionExtractionService(session, get_storage(request))
+
+
+def get_visual_query_service(
+    request: Request,
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> VisualQueryService:
+    """Build the read-only visual query service bound to the request session.
+
+    Serves the run/asset retrieval and content routes; it performs no
+    extraction and never mutates state.
+    """
+    return VisualQueryService(session, get_storage(request))

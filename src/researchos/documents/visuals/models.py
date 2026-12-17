@@ -5,8 +5,11 @@ Implements the persistence foundations of Task 07.4-V1
 mutable worker lifecycle of one visual extraction run over one concrete
 :class:`~researchos.documents.models.ExtractionResult` artifact, while
 :class:`VisualAsset` holds the immutable, append-only per-object outputs.
-No extractor, service, worker or API route exists yet: this module provides
-storage-adjacent persistence only.
+This module provides storage-adjacent persistence only: as of tasks
+07.4-V2/V3 the extractors and synchronous services live beside it
+(``extractor.py``, ``normalizer.py``, ``region_detector.py``,
+``region_renderer.py``, ``service.py``, ``region_service.py``); a worker and
+API routes still do not exist (task V6).
 
 Important V1 semantics:
 
@@ -64,8 +67,9 @@ class VisualExtractionRunStatus(StrEnum):
 class VisualAssetMethod(StrEnum):
     """How the asset bytes were produced (design contract §4.2).
 
-    ``RENDERED_REGION`` is reserved for the V2 region-rendering extractor;
-    V1 only emits ``EMBEDDED_RASTER``.
+    ``EMBEDDED_RASTER`` is produced by the V2 embedded-raster pipeline
+    (``service.py``); ``RENDERED_REGION`` by the V3 region-rendering
+    pipeline (``region_service.py``).
     """
 
     EMBEDDED_RASTER = "embedded_raster"

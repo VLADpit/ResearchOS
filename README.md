@@ -132,8 +132,9 @@ Contract: `docs/translation_design.md`. The module lives entirely in
 ### Task 07.4-V1 — Visual Assets foundation (implemented: persistence only)
 
 Contract: `docs/visual_assets_design.md` §4–§5, §13 (V1). The module lives in
-`documents/visuals/` and currently provides persistence foundations only —
-no extractor, service, worker or API yet:
+`documents/visuals/`; the V1 task itself provided the persistence foundation
+only (the extractors and synchronous services were added later by the V2/V3
+tasks, and the worker + HTTP API by task 07.4-V6 below):
 
 - Storage contract extended with an allowlisted physical extension
   (`pdf`/`png`/`jpeg`, default `pdf`): `StorageAdapter.save(..., extension=...)`,
@@ -167,7 +168,7 @@ Contract: `docs/visual_assets_design.md` §6.1, §15 (V2). Extends
   transaction); per-image failures become run-level warnings, only
   source/storage failures fail the run; re-runs append new runs.
 - Dependency added: Pillow 13.0.0 (required by pypdf image decoding).
-  No worker, polling or HTTP endpoints yet — planned task V6.
+  Worker/API integration arrived with task 07.4-V6 below.
 
 ### Task 07.4-V3 — PDF geometry & region rendering (implemented: synchronous service)
 
@@ -183,9 +184,13 @@ Contract: `docs/visual_assets_design.md` §6.2, §16 (V3). Extends
   diagram classification).
 - Coordinates: PDF points, top-left origin, absolute within the MediaBox and
   already rotated into the page's visible orientation (pdfplumber-native);
-  the CropBox is recorded per candidate and is recoverable from the immutable
-  PDF. Rendering converts them to pypdfium2 crop margins without mixing
-  coordinate systems.
+  persisted bbox order is `[x0, y0, x1, y1]`, rounded to 2 decimal places
+  (rendering itself uses full precision). The CropBox is recorded per
+  candidate in the detection DTO (not persisted; recoverable from the
+  immutable PDF). Rendering converts them to pypdfium2 crop margins without
+  mixing coordinate systems. The full contract, including test-confirmed
+  tolerances (±1 pt detection, ±2 px rendering), is fixed in
+  `docs/visual_assets_design.md` §16.3.1.
 - `RegionRenderer` (pypdfium2): deterministic region crop rendering to
   canonical PNG (default 150 DPI, capped at 300 DPI), bounded output side/
   pixel/size limits checked before rendering, per-region error isolation,
@@ -196,7 +201,75 @@ Contract: `docs/visual_assets_design.md` §6.2, §16 (V3). Extends
   warnings; re-runs append new runs (append-only, deterministic checksums).
 - Dependencies added: pdfplumber 0.11.11 (MIT) and pypdfium2 5.15.2
   (Apache-2.0 OR BSD-3-Clause; bundled PDFium binaries carry their own
-  licenses). No worker, polling or HTTP endpoints yet — planned task V6.
+  licenses). Worker/API integration arrived with task 07.4-V6 below.
+
+The V2 and V3 methods are independent: an `embedded_raster` run (V2) and a
+`rendered_region` run (V3) over the same PDF may legitimately produce
+different results, and a completed `VisualExtractionRun` never means "all
+visual material was extracted automatically" — it reports only what its own
+extractor kind found under its frozen engine params. Region detection is
+heuristic (no semantic classification, one candidate is not guaranteed to be
+one scientific figure).
+
+### Task 07.4-V6 — Visual Assets worker & API (implemented: async runs + REST)
+
+Contract: `docs/visual_assets_design.md` §9, §17 (V6). Adds asynchronous
+execution and the public REST surface for the existing V2/V3 services:
+
+- `VisualExtractionWorker` (`documents/visuals/worker.py`): a persistent
+  PostgreSQL-backed worker (same claim/lease/heartbeat/fencing/recovery
+  pattern as the processing and translation workers, no broker). It dispatches
+  claimed runs by their frozen extractor identity — `pypdf-embedded` → V2
+  service, `pdfplumber-regions` → V3 service — and executes each run under
+  the limits recorded at enqueue time (`engine_params`), never under newer
+  settings. Unknown extractor identities fail the run with the stable
+  non-retryable `extractor_unavailable` code. Disabled by default
+  (`VISUAL_WORKER_ENABLED=false`).
+- Transaction discipline: short transactions for claim/heartbeat/persist;
+  PDF parsing, decoding and rendering run in `asyncio.to_thread` with no open
+  transaction; Phase C (asset insert + completion) is token-guarded, so a
+  stale worker that lost its lease persists nothing. Retryable failure codes
+  (`storage_error`, `pdf_read_failed`, `visual_extraction_unexpected`) requeue
+  the run while the attempts budget remains; per-image/per-region failures
+  stay warnings and never fail the run; orphan files are never deleted.
+- API services: `enqueue_extraction` / `enqueue_region_extraction` (race-safe
+  enqueue without claiming) and `process_claimed_run` (worker entry) on the
+  existing V2/V3 services; a read-only `VisualQueryService` for scoped
+  retrieval.
+- REST endpoints (see Document API table): two enqueue routes (202 new / 200
+  reused active run), run history/status, paginated per-run assets, asset
+  metadata and the stored-content route. Responses never expose worker
+  tokens, leases, raw error text, engine internals or storage keys; the
+  `bbox` contract (PDF points, top-left origin, visible rotated orientation,
+  MediaBox-absolute, `[x0, y0, x1, y1]`, 2-decimal rounding) is documented in
+  `documents/visuals/schemas.py` and design §16.3.1.
+- No Reader integration yet (superseded by task V7 below); captioning, tables
+  and the visual benchmark remain planned (V4/V5/V8).
+
+### Task 07.4-V7 — Reader Visual Integration (implemented: frontend)
+
+Contract: `docs/visual_assets_design.md` §10, §17.4. Integrates the V2/V3
+visual assets into the existing Research Reader (frontend only; no backend
+algorithms, models or migrations changed):
+
+- Extraction status panel in the Reader (`features/reader/VisualAssetsPanel`):
+  separate launch actions for the V2 embedded-raster and V3 rendered-region
+  runs (explicit user action only, backend dedupe per §4.1), live status from
+  the persisted run fields (`status`, `attempts`, `asset_count`), manual retry
+  after a failed run, and honest empty/error/loading states.
+- Per-method galleries of the newest completed run with server-side
+  pagination (`page`/`per_page`), thumbnails carrying page number, asset type,
+  warning count, and a zoom modal with the asset provenance (page, ordinal,
+  type source, pixel size, MIME/size, `bbox` under the §16.3.1 contract or an
+  explicit "not determined", PDF xref, content hash prefix, warning codes).
+- Provenance honesty: assets are **gallery-only** — the current contract
+  carries no confirmed section/paragraph placement (caption association is
+  planned V4), so no asset-to-paragraph link is invented or displayed.
+- Tauri: asset bytes are fetched as Blobs and rendered via `blob:` object
+  URLs; `tauri.conf.json` CSP `img-src` extended to `blob:` (the backend
+  origin was already allowed in `connect-src`).
+- Reading modes (original/translation/parallel) are untouched: the panel has
+  its own query and never refetches or hides on mode switches.
 
 ### Task 07.2 — Research Reader, Open Access acquisition & processing stages
 
@@ -367,6 +440,13 @@ Implemented endpoints (versioned under `/api/v1`):
 | | `GET` | `/api/v1/documents/{document_id}/structured-extractions/{extraction_id}/translations` | Translation run history for one artifact (newest first) |
 | | `GET` | `/api/v1/documents/{document_id}/translations/{run_id}` | One translation run status with progress and safe error info |
 | | `GET` | `/api/v1/documents/{document_id}/translations/{run_id}/segments` | Paginated translated segments in deterministic total order |
+| | `POST` | `/api/v1/documents/{document_id}/extractions/{extraction_id}/visual-runs/embedded-raster` | Enqueue a V2 embedded-raster visual run (202 new / 200 reused active run) |
+| | `POST` | `/api/v1/documents/{document_id}/extractions/{extraction_id}/visual-runs/rendered-region` | Enqueue a V3 geometric region detection + rendering run |
+| | `GET` | `/api/v1/documents/{document_id}/visual-runs` | Visual run history for a document (newest first) |
+| | `GET` | `/api/v1/documents/{document_id}/visual-runs/{run_id}` | One visual run status with safe error info |
+| | `GET` | `/api/v1/documents/{document_id}/visual-runs/{run_id}/assets` | Paginated visual assets of one run (deterministic reading order) |
+| | `GET` | `/api/v1/documents/{document_id}/visual-assets/{asset_id}` | One visual asset metadata (bbox contract per design §16.3.1) |
+| | `GET` | `/api/v1/documents/{document_id}/visual-assets/{asset_id}/content` | Stored asset bytes with the persisted Content-Type (404 when the object is missing) |
 #### `POST /api/v1/papers/{paper_id}/documents`
 
 Accepts `multipart/form-data` with a single `file` field:
@@ -705,22 +785,39 @@ ResearchOS/
 │       │   │       ├── paragraph_splitter.py
 │       │   │       ├── section_classifier.py
 │       │   │       └── segmenter.py
-│       │   └── translation/
+│       │   ├── translation/
+│       │   │   ├── __init__.py
+│       │   │   ├── models.py
+│       │   │   ├── repository.py
+│       │   │   ├── router.py
+│       │   │   ├── schemas.py
+│       │   │   ├── service.py
+│       │   │   ├── worker.py
+│       │   │   ├── dto.py
+│       │   │   ├── glossary.py
+│       │   │   ├── validation.py
+│       │   │   ├── exceptions.py
+│       │   │   └── providers/
+│       │   │       ├── __init__.py
+│       │   │       ├── base.py
+│       │   │       └── openai_compatible.py
+│       │   └── visuals/          (V1 persistence, V2 embedded rasters, V3 regions, V6 worker+API)
 │       │       ├── __init__.py
 │       │       ├── models.py
 │       │       ├── repository.py
+│       │       ├── dto.py
+│       │       ├── exceptions.py
+│       │       ├── limits.py
+│       │       ├── extractor.py
+│       │       ├── normalizer.py
+│       │       ├── service.py
+│       │       ├── region_detector.py
+│       │       ├── region_renderer.py
+│       │       ├── region_service.py
+│       │       ├── query_service.py
 │       │       ├── router.py
 │       │       ├── schemas.py
-│       │       ├── service.py
-│       │       ├── worker.py
-│       │       ├── dto.py
-│       │       ├── glossary.py
-│       │       ├── validation.py
-│       │       ├── exceptions.py
-│       │       └── providers/
-│       │           ├── __init__.py
-│       │           ├── base.py
-│       │           └── openai_compatible.py
+│       │       └── worker.py
 │       ├── health/
 │       ├── papers/
 │       │   ├── dto.py
@@ -751,9 +848,9 @@ ResearchOS/
 │   │   ├── components/(Spinner, ErrorMessage, EmptyState, Pagination, StatusBadge)
 │   │   ├── features/  (papers/PaperCard, documents/DocumentPipelineCard + stages,
 │   │   │               UploadPdfForm, openaccess/OaAcquisitionPanel,
-│   │   │               reader/ReaderPage + readerModel)
+│   │   │               reader/ReaderPage + readerModel + VisualAssetsPanel)
 │   │   ├── hooks/     (TanStack Query hooks: papers, documents, translations,
-│   │   │              reader, library state, reading position)
+│   │   │              reader, visuals, library state, reading position)
 │   │   ├── layouts/   (AppLayout with navigation)
 │   │   ├── lib/       (queryClient, formatting helpers)
 │   │   ├── pages/     (Library, Search, PaperDetail, NotFound + page tests)

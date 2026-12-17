@@ -185,6 +185,14 @@ function baseRoutes(
       }),
     },
     {
+      // Visual run history is fetched on every Reader open (Task 07.4-V7).
+      match: /\/visual-runs$/,
+      response: new Response(JSON.stringify({ items: [], total: 0 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    },
+    {
       // No saved reading position by default (Task 07.3-T2).
       match: /reading-position$/,
       response: new Response(JSON.stringify(null), {

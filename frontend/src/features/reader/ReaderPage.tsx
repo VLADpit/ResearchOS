@@ -35,6 +35,7 @@ import {
   type ReadingPositionTarget,
   type TocEntry,
 } from './readerModel';
+import { VisualAssetsPanel } from './VisualAssetsPanel';
 
 /** Debounce window for reading-position saves (milliseconds). */
 const READER_POSITION_SAVE_DEBOUNCE_MS = 800;
@@ -342,6 +343,8 @@ export function ReaderPage() {
         <ReaderContent
           parsed={parsed}
           artifactId={artifactId as number}
+          documentId={documentId}
+          sourceExtractionId={artifact?.source_extraction_id ?? null}
           origin={doc.origin}
           mode={mode}
           onModeChange={setMode}
@@ -365,6 +368,10 @@ export function ReaderPage() {
 interface ReaderContentProps {
   parsed: StructuredDocumentJson;
   artifactId: number;
+  /** Reader document id (visual assets are scoped to it). */
+  documentId: number;
+  /** Source text-layer extraction the visual runs are bound to. */
+  sourceExtractionId: number | null;
   origin: string;
   mode: ReaderMode;
   onModeChange: (mode: ReaderMode) => void;
@@ -393,6 +400,8 @@ interface ReaderContentProps {
 /** Article body: TOC sidebar, mode switcher, warnings and section content. */
 function ReaderContent({
   parsed,
+  documentId,
+  sourceExtractionId,
   origin,
   mode,
   onModeChange,
@@ -483,6 +492,9 @@ function ReaderContent({
         {segmentsError ? (
           <ErrorMessage error={segmentsError} onRetry={onSegmentsRetry} />
         ) : null}
+
+        {/* Task 07.4-V7: visual assets are independent of the reading mode. */}
+        <VisualAssetsPanel documentId={documentId} sourceExtractionId={sourceExtractionId} />
 
         <div
           className="reader-scroll"

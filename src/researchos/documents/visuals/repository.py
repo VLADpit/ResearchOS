@@ -17,8 +17,11 @@ Scope boundaries:
   caller's transaction stays usable.
 - The lifecycle primitives included here (claim/renew/complete/fail) carry
   the same token-guarded conditional-UPDATE semantics as the other workers;
-  lease-recovery polling, release-on-shutdown and failed-run rescheduling
-  are worker orchestration and arrive with the V6 worker task.
+  the remaining worker primitives (claimable list, lease-expiry recovery,
+  release-on-shutdown and failed-run rescheduling — Task 07.4-V6) mirror
+  ``TranslationRepository`` exactly: every transition is a single conditional
+  UPDATE carrying the documented guard, and orchestration (when and why a
+  transition runs) belongs to ``VisualExtractionWorker``, never to this class.
 - Asset persistence is strictly insert/read: there is no update or delete
   operation anywhere in this module because assets are immutable after
   creation by contract (§4.2), and the class intentionally exposes no
@@ -34,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import case, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -415,6 +418,133 @@ class VisualExtractionRunRepository:
                 error_code=error_code,
                 error_message=error_message,
             )
+            .returning(VisualExtractionRun)
+        )
+        return result.scalar_one_or_none()
+
+    async def list_claimable_run_ids(self, limit: int = 1) -> list[int]:
+        """Return ids of ``pending`` runs, oldest first (claim candidates).
+
+        Only ``pending`` rows are ever candidates: a ``failed`` run is
+        terminal for polling, and an expired ``processing`` run becomes
+        claimable exclusively through :meth:`recover_expired_leases`. Does
+        not commit.
+        """
+        result = await self._session.execute(
+            select(VisualExtractionRun.id)
+            .where(VisualExtractionRun.status == VisualExtractionRunStatus.PENDING.value)
+            .order_by(VisualExtractionRun.created_at, VisualExtractionRun.id)
+            .limit(limit)
+        )
+        return list(result.scalars())
+
+    async def recover_expired_leases(
+        self,
+        now: datetime,
+        *,
+        max_attempts: int,
+        terminal_error_code: str,
+        terminal_error_message: str,
+    ) -> list[VisualExtractionRun]:
+        """Atomically recover processing attempts whose lease has expired.
+
+        One conditional UPDATE clears the stale token and lease for every
+        ``processing`` row with ``lease_expires_at < now``: rows below the
+        retry budget return to ``pending`` (asset persistence is atomic per
+        attempt, so no partial assets exist and the next claim simply starts
+        the run over), rows at or above it move to ``failed``. Both branches
+        record *terminal_error_code* as the interruption reason. Because the
+        token is cleared, the abandoned worker can no longer persist
+        anything. Does not commit.
+        """
+        below_budget = VisualExtractionRun.attempts < max_attempts
+        result = await self._session.execute(
+            update(VisualExtractionRun)
+            .where(
+                VisualExtractionRun.status == VisualExtractionRunStatus.PROCESSING.value,
+                VisualExtractionRun.processing_token.is_not(None),
+                VisualExtractionRun.lease_expires_at.is_not(None),
+                VisualExtractionRun.lease_expires_at < now,
+            )
+            .values(
+                status=case(
+                    (below_budget, VisualExtractionRunStatus.PENDING.value),
+                    else_=VisualExtractionRunStatus.FAILED.value,
+                ),
+                processing_token=None,
+                lease_expires_at=None,
+                error_code=terminal_error_code,
+                error_message=terminal_error_message,
+            )
+            .returning(VisualExtractionRun)
+        )
+        return list(result.scalars())
+
+    async def release_claim(
+        self,
+        run_id: int,
+        token: str,
+        *,
+        max_attempts: int,
+        terminal_error_code: str,
+        terminal_error_message: str,
+    ) -> VisualExtractionRun | None:
+        """Best-effort token-guarded release of a claim after shutdown.
+
+        Only the owning attempt releases. A below-budget attempt returns to
+        ``pending`` so a drained run resumes instead of burning progress; an
+        attempt that already exhausted the budget moves to ``failed``. Both
+        branches record the interruption code. Returns ``None`` when the
+        token no longer matches. Does not commit.
+        """
+        below_budget = VisualExtractionRun.attempts < max_attempts
+        result = await self._session.execute(
+            update(VisualExtractionRun)
+            .where(
+                VisualExtractionRun.id == run_id,
+                VisualExtractionRun.status == VisualExtractionRunStatus.PROCESSING.value,
+                VisualExtractionRun.processing_token == token,
+            )
+            .values(
+                status=case(
+                    (below_budget, VisualExtractionRunStatus.PENDING.value),
+                    else_=VisualExtractionRunStatus.FAILED.value,
+                ),
+                processing_token=None,
+                lease_expires_at=None,
+                error_code=terminal_error_code,
+                error_message=terminal_error_message,
+            )
+            .returning(VisualExtractionRun)
+        )
+        return result.scalar_one_or_none()
+
+    async def reschedule_failed_run(
+        self,
+        run_id: int,
+        *,
+        error_code: str,
+        max_attempts: int,
+    ) -> VisualExtractionRun | None:
+        """Requeue a freshly failed run for one more automatic attempt.
+
+        Guarded by ``status='failed'`` + ``error_code`` + ``attempts <
+        max_attempts`` + ``processing_token IS NULL``: only a failure that
+        the token-owning attempt just recorded with a retryable code can be
+        requeued, and a run that already exhausted the budget stays
+        ``failed``. The error fields are **kept** (they document why the run
+        was requeued and remain visible while it retries). Does not commit.
+        """
+        result = await self._session.execute(
+            update(VisualExtractionRun)
+            .where(
+                VisualExtractionRun.id == run_id,
+                VisualExtractionRun.status == VisualExtractionRunStatus.FAILED.value,
+                VisualExtractionRun.error_code == error_code,
+                VisualExtractionRun.attempts < max_attempts,
+                VisualExtractionRun.processing_token.is_(None),
+            )
+            .values(status=VisualExtractionRunStatus.PENDING.value)
             .returning(VisualExtractionRun)
         )
         return result.scalar_one_or_none()
