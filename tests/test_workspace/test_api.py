@@ -5,7 +5,7 @@ The ``get_workspace_service`` dependency is overridden with a pre-built
 service, mirroring ``tests/test_papers/test_api.py``.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
@@ -68,6 +68,9 @@ class FakePaperRepository:
     async def get_by_id(self, paper_id: int) -> Paper | None:
         return self._paper
 
+    async def get_existing_ids(self, paper_ids: Sequence[int]) -> list[int]:
+        return [paper_id for paper_id in paper_ids if self._paper is not None]
+
 
 class FakeLibraryStateRepository:
     def __init__(self, state: PaperLibraryState | None = None) -> None:
@@ -77,6 +80,11 @@ class FakeLibraryStateRepository:
 
     async def get_state(self, paper_id: int) -> PaperLibraryState | None:
         return self._state
+
+    async def get_states(self, paper_ids: Sequence[int]) -> dict[int, PaperLibraryState]:
+        if self._state is None:
+            return {}
+        return {paper_id: self._state for paper_id in paper_ids if paper_id == self._state.paper_id}
 
     async def create_state(
         self,
@@ -266,3 +274,57 @@ class TestPatchEndpoint:
 
         assert response.status_code == 404
         assert response.json()["detail"] == "Paper not found."
+
+
+class TestBatchEndpoint:
+    async def test_returns_states_for_requested_papers(self) -> None:
+        state = _make_state(paper_id=1, is_favorite=True, read_status="in_progress")
+        app, _ = _build_app(paper=_make_paper(), state=state)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/api/v1/papers/library-states?paper_ids=1&paper_ids=2")
+
+        # 200 (not 422) proves the static route wins over /papers/{paper_id}.
+        # Paper 2 has no state row in this double, so it comes back with defaults.
+        assert response.status_code == 200
+        assert response.json() == {
+            "items": [
+                _to_dto_response(
+                    PaperLibraryStateDTO(paper_id=1, is_favorite=True, read_status="in_progress")
+                ),
+                _to_dto_response(PaperLibraryStateDTO(paper_id=2)),
+            ]
+        }
+
+    async def test_returns_defaults_for_papers_without_state_rows(self) -> None:
+        app, _ = _build_app(paper=_make_paper(), state=None)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/api/v1/papers/library-states?paper_ids=7")
+
+        assert response.status_code == 200
+        assert response.json() == {"items": [_to_dto_response(PaperLibraryStateDTO(paper_id=7))]}
+
+    async def test_repeated_query_params_are_accepted(self) -> None:
+        app, _ = _build_app(paper=_make_paper(), state=None)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/api/v1/papers/library-states?paper_ids=1&paper_ids=2")
+
+        assert response.status_code == 200
+        assert [item["paper_id"] for item in response.json()["items"]] == [1, 2]
+
+    async def test_empty_paper_ids_rejected(self) -> None:
+        app, _ = _build_app(paper=_make_paper())
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/api/v1/papers/library-states?paper_ids=")
+        assert response.status_code == 422
+
+    async def test_missing_paper_ids_rejected(self) -> None:
+        app, _ = _build_app(paper=_make_paper())
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/api/v1/papers/library-states")
+        assert response.status_code == 422
+
+    async def test_non_integer_paper_id_rejected(self) -> None:
+        app, _ = _build_app(paper=_make_paper())
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/api/v1/papers/library-states?paper_ids=abc")
+        assert response.status_code == 422

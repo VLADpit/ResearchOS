@@ -39,8 +39,9 @@ src/researchos/main.py
 | Module | Method & path | Purpose |
 |--------|---------------|---------|
 | papers | `POST /api/v1/papers/search` | Search external source (OpenAlex) and persist results |
-| papers | `GET /api/v1/papers?page=&per_page=` | List locally stored papers |
+| papers | `GET /api/v1/papers?page=&per_page=&q=&is_favorite=&read_status=&sort=` | List locally stored papers with server-side search/filters/sorting (filters and `total` computed in PostgreSQL before pagination) |
 | papers | `GET /api/v1/papers/{paper_id}` | Retrieve one paper |
+| workspace | `GET /api/v1/papers/library-states?paper_ids=` | Batch library states of several papers (defaults for missing rows; unknown IDs omitted) |
 | documents | `POST /api/v1/papers/{paper_id}/documents` | Upload PDF (multipart) for a paper |
 | documents | `GET /api/v1/papers/{paper_id}/documents` | List documents of a paper |
 | documents | `GET /api/v1/documents/{document_id}` | Retrieve one document (client-facing status) |

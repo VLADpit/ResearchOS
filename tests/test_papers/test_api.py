@@ -16,7 +16,7 @@ from httpx import ASGITransport, AsyncClient
 
 from researchos.api.deps import get_paper_service
 from researchos.main import create_app
-from researchos.papers.dto import InternalPaperDTO, PaperSearchResult
+from researchos.papers.dto import InternalPaperDTO, PaperListSort, PaperSearchResult
 from researchos.papers.models import Paper
 from researchos.papers.service import PaperService, ServiceValidationError
 from researchos.providers.base import PaperProvider
@@ -93,6 +93,7 @@ class FakeRepository:
         self._saved_papers = saved_papers if saved_papers is not None else []
         self._list_result = list_result
         self._get_result = get_result
+        self.list_calls: list[dict[str, object]] = []
 
     async def save_many(self, papers: Sequence[InternalPaperDTO]) -> list[Paper]:
         return list(self._saved_papers)
@@ -100,7 +101,26 @@ class FakeRepository:
     async def get_by_id(self, paper_id: int) -> Paper | None:
         return self._get_result
 
-    async def list_papers(self, page: int, per_page: int) -> tuple[list[Paper], int]:
+    async def list_papers(
+        self,
+        page: int,
+        per_page: int,
+        *,
+        search: str | None = None,
+        is_favorite: bool | None = None,
+        read_status: str | None = None,
+        sort: object = None,
+    ) -> tuple[list[Paper], int]:
+        self.list_calls.append(
+            {
+                "page": page,
+                "per_page": per_page,
+                "search": search,
+                "is_favorite": is_favorite,
+                "read_status": read_status,
+                "sort": sort,
+            }
+        )
         return self._list_result
 
 
@@ -262,6 +282,57 @@ class TestListEndpoint:
             assert (await client.get("/api/v1/papers?page=0")).status_code == 422
             assert (await client.get("/api/v1/papers?per_page=0")).status_code == 422
             assert (await client.get("/api/v1/papers?per_page=101")).status_code == 422
+
+    async def test_default_listing_sends_no_filters(self) -> None:
+        repository = FakeRepository()
+        async with _build_client(FakeProvider(), repository) as client:
+            response = await client.get("/api/v1/papers")
+
+        assert response.status_code == 200
+        assert repository.list_calls == [
+            {
+                "page": 1,
+                "per_page": 20,
+                "search": None,
+                "is_favorite": None,
+                "read_status": None,
+                "sort": PaperListSort.NEWEST,
+            }
+        ]
+
+    async def test_filters_and_sort_are_forwarded_to_the_service(self) -> None:
+        repository = FakeRepository()
+        async with _build_client(FakeProvider(), repository) as client:
+            response = await client.get(
+                "/api/v1/papers?q=quantum&is_favorite=true&read_status=in_progress&sort=title"
+            )
+
+        assert response.status_code == 200
+        assert repository.list_calls == [
+            {
+                "page": 1,
+                "per_page": 20,
+                "search": "quantum",
+                "is_favorite": True,
+                "read_status": "in_progress",
+                "sort": PaperListSort.TITLE,
+            }
+        ]
+
+    async def test_invalid_read_status_rejected(self) -> None:
+        async with _build_client() as client:
+            response = await client.get("/api/v1/papers?read_status=bogus")
+        assert response.status_code == 422
+
+    async def test_invalid_sort_rejected(self) -> None:
+        async with _build_client() as client:
+            response = await client.get("/api/v1/papers?sort=random")
+        assert response.status_code == 422
+
+    async def test_overlong_query_rejected(self) -> None:
+        async with _build_client() as client:
+            response = await client.get(f"/api/v1/papers?q={'a' * 257}")
+        assert response.status_code == 422
 
 
 class TestGetEndpoint:

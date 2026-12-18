@@ -10,13 +10,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from researchos.api.deps import get_paper_service
-from researchos.papers.dto import PaperSearchResult
+from researchos.papers.dto import PaperListSort, PaperSearchResult
 from researchos.papers.schemas import (
     PaperResponse,
     PaperSearchRequest,
     PaperSearchResponse,
 )
 from researchos.papers.service import PaperService
+from researchos.workspace.schemas import ReadStatus
 
 router = APIRouter()
 
@@ -50,9 +51,40 @@ async def list_papers(
     service: PaperService = Depends(get_paper_service),  # noqa: B008
     page: Annotated[int, Query(ge=1, description="1-based page number.")] = 1,
     per_page: Annotated[int, Query(ge=1, le=100, description="Results per page (1..100).")] = 20,
+    q: Annotated[
+        str | None,
+        Query(
+            max_length=256,
+            description="Case-insensitive substring search over title and DOI.",
+        ),
+    ] = None,
+    is_favorite: Annotated[
+        bool | None,
+        Query(description="Filter by favorite flag; papers without a state row are not favorite."),
+    ] = None,
+    read_status: Annotated[
+        ReadStatus | None,
+        Query(description="Filter by read status; papers without a state row are unread."),
+    ] = None,
+    sort: Annotated[
+        PaperListSort,
+        Query(description="Deterministic sort order (id is always the tie-breaker)."),
+    ] = PaperListSort.NEWEST,
 ) -> PaperSearchResponse:
-    """List the locally persisted paper library."""
-    result = await service.list_papers(page=page, per_page=per_page)
+    """List the locally persisted paper library.
+
+    All filters and the ``total`` count are computed in PostgreSQL before
+    pagination, so ``total`` describes the filtered result set. Invalid
+    ``read_status`` or ``sort`` values are rejected with HTTP 422.
+    """
+    result = await service.list_papers(
+        page=page,
+        per_page=per_page,
+        search=q,
+        is_favorite=is_favorite,
+        read_status=read_status.value if read_status is not None else None,
+        sort=sort,
+    )
     return _to_search_response(result)
 
 

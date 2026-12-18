@@ -5,6 +5,7 @@ independent of FastAPI. Repository methods never commit, so every write here
 runs inside an explicit ``session.begin()`` block.
 """
 
+from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -106,6 +107,41 @@ class PaperLibraryStateService:
             is_favorite=state.is_favorite,
             read_status=state.read_status,
         )
+
+    async def get_library_states(self, paper_ids: Sequence[int]) -> list[PaperLibraryStateDTO]:
+        """Bulk-fetch the library state of many papers (removes the N+1 pattern).
+
+        Runs exactly two queries regardless of the batch size: one existence
+        check over ``papers`` and one ``IN`` lookup over
+        ``paper_library_state``. Duplicates in ``paper_ids`` are collapsed
+        (first occurrence wins). Papers without a persisted state row receive
+        defaults (not favorite, ``unread``); IDs of papers that do not exist
+        are omitted from the result instead of being reported as stateful.
+        Result order follows the first-occurrence order of the input.
+        """
+        unique_ids = list(dict.fromkeys(paper_ids))
+        if not unique_ids:
+            return []
+
+        existing = set(await self._papers.get_existing_ids(unique_ids))
+        states = await self._repository.get_states([pid for pid in unique_ids if pid in existing])
+
+        dtos: list[PaperLibraryStateDTO] = []
+        for paper_id in unique_ids:
+            if paper_id not in existing:
+                continue
+            state = states.get(paper_id)
+            if state is None:
+                dtos.append(PaperLibraryStateDTO(paper_id=paper_id))
+            else:
+                dtos.append(
+                    PaperLibraryStateDTO(
+                        paper_id=paper_id,
+                        is_favorite=state.is_favorite,
+                        read_status=state.read_status,
+                    )
+                )
+        return dtos
 
     async def update_library_state(
         self,

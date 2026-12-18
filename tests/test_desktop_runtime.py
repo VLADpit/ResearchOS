@@ -40,7 +40,16 @@ def _clear_settings_cache() -> AsyncGenerator[None, None]:
 class _StubPaperService:
     """Minimal service double: the papers list route only needs list_papers."""
 
-    async def list_papers(self, page: int, per_page: int) -> PaperSearchResult:
+    async def list_papers(
+        self,
+        page: int,
+        per_page: int,
+        *,
+        search: str | None = None,
+        is_favorite: bool | None = None,
+        read_status: str | None = None,
+        sort: object = None,
+    ) -> PaperSearchResult:
         return PaperSearchResult(papers=[], total=0, page=page, per_page=per_page)
 
 

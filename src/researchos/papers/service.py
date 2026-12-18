@@ -8,12 +8,14 @@ never HTTP exceptions.
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from researchos.papers.dto import PaperSearchResult
+from researchos.papers.dto import PaperListSort, PaperSearchResult
 from researchos.papers.models import Paper
 from researchos.papers.repository import PaperRepository
 from researchos.providers.base import PaperProvider
+from researchos.workspace.models import ReadStatus
 
 _MAX_PER_PAGE = 100
+_VALID_READ_STATUSES = frozenset(member.value for member in ReadStatus)
 
 
 class ServiceValidationError(ValueError):
@@ -98,16 +100,36 @@ class PaperService:
         self,
         page: int = 1,
         per_page: int = 20,
+        *,
+        search: str | None = None,
+        is_favorite: bool | None = None,
+        read_status: str | None = None,
+        sort: PaperListSort = PaperListSort.NEWEST,
     ) -> PaperSearchResult:
-        """List locally stored papers with pagination.
+        """List locally stored papers with pagination and server-side filters.
 
-        Delegates to the repository, preserving its deterministic ordering
-        (``created_at DESC, id DESC``). The returned ``total`` is the total
-        number of records in the local database (not a provider count).
-        Read-only; no transaction is committed.
+        Delegates to the repository, which applies the filters and the count
+        in PostgreSQL before LIMIT/OFFSET. The returned ``total`` is the size
+        of the **filtered** result set, not the whole table. Papers without a
+        library-state row are treated as ``favorite=false``/``unread``.
+
+        A whitespace-only ``search`` is normalized to no filter. Read-only;
+        no transaction is committed.
         """
         _validate_pagination(page, per_page)
-        papers, total = await self._repository.list_papers(page=page, per_page=per_page)
+        if read_status is not None and read_status not in _VALID_READ_STATUSES:
+            raise ServiceValidationError(
+                f"read_status must be one of {sorted(_VALID_READ_STATUSES)}, got {read_status!r}"
+            )
+        normalized_search = search.strip() if search is not None else None
+        papers, total = await self._repository.list_papers(
+            page=page,
+            per_page=per_page,
+            search=normalized_search or None,
+            is_favorite=is_favorite,
+            read_status=read_status,
+            sort=sort,
+        )
         return PaperSearchResult(papers=papers, total=total, page=page, per_page=per_page)
 
     async def get_paper(self, paper_id: int) -> Paper | None:

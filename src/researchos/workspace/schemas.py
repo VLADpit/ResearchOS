@@ -35,6 +35,17 @@ class PaperLibraryStateResponse(BaseModel):
     )
 
 
+class PaperLibraryStateBatchResponse(BaseModel):
+    """Library states of several papers returned by one request (Task 07.6.3).
+
+    Entries cover exactly the requested paper IDs that exist in the local
+    library; papers without a persisted state row are included with the
+    defaults (not favorite, ``unread``). Unknown IDs are omitted.
+    """
+
+    items: list[PaperLibraryStateResponse]
+
+
 class PaperLibraryStateUpdate(BaseModel):
     """Partial update of library state (PATCH). At least one field required."""
 

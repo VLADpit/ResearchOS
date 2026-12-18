@@ -7,7 +7,9 @@ rolls back transactions — transaction boundaries belong to the service layer,
 which supplies the :class:`~sqlalchemy.ext.asyncio.AsyncSession`.
 """
 
-from sqlalchemy import func, update
+from collections.abc import Sequence
+
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +33,20 @@ class PaperLibraryStateRepository:
         result: the service layer converts it to defaults, never to an error.
         """
         return await self._session.get(PaperLibraryState, paper_id)
+
+    async def get_states(self, paper_ids: Sequence[int]) -> dict[int, PaperLibraryState]:
+        """Bulk-fetch state rows for many papers in a single query.
+
+        Keys are ``paper_id``; papers without a persisted row are simply
+        absent from the mapping (the service converts that to defaults).
+        Does not commit.
+        """
+        if not paper_ids:
+            return {}
+        result = await self._session.execute(
+            select(PaperLibraryState).where(PaperLibraryState.paper_id.in_(paper_ids))
+        )
+        return {state.paper_id: state for state in result.scalars()}
 
     async def create_state(
         self,

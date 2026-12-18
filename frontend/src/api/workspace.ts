@@ -1,6 +1,7 @@
 import { apiRequest } from './client';
 import type {
   PaperLibraryState,
+  PaperLibraryStateBatchResponse,
   PatchLibraryStateRequest,
   ReadingPosition,
   ReadingPositionUpdateRequest,
@@ -10,6 +11,26 @@ import type {
 export function fetchLibraryState(paperId: number, signal?: AbortSignal) {
   return apiRequest<PaperLibraryState>(
     `/papers/${paperId}/library-state`,
+    { signal },
+  );
+}
+
+/**
+ * Batch-fetch the library state of several papers in one request
+ * (`GET /api/v1/papers/library-states`), removing the N+1 pattern from
+ * list views. Papers without a saved state come back with defaults
+ * (not favorite, unread); unknown IDs are omitted by the backend.
+ */
+export function fetchLibraryStates(
+  paperIds: number[],
+  signal?: AbortSignal,
+): Promise<PaperLibraryStateBatchResponse> {
+  const params = new URLSearchParams();
+  for (const paperId of paperIds) {
+    params.append('paper_ids', String(paperId));
+  }
+  return apiRequest<PaperLibraryStateBatchResponse>(
+    `/papers/library-states?${params.toString()}`,
     { signal },
   );
 }

@@ -44,6 +44,32 @@ export interface PaperSearchRequest {
   per_page?: number;
 }
 
+/** Deterministic sort orders of the library listing (backend `PaperListSort`). */
+export type PaperSort = 'newest' | 'oldest' | 'title' | 'year_desc' | 'year_asc';
+
+export const PAPER_SORT_LABELS: Readonly<Record<PaperSort, string>> = {
+  newest: 'Сначала новые',
+  oldest: 'Сначала старые',
+  title: 'По названию (А→Я)',
+  year_desc: 'По году (сначала новые)',
+  year_asc: 'По году (сначала старые)',
+};
+
+/**
+ * Server-side query of `GET /api/v1/papers`: filters, search and sorting are
+ * applied in PostgreSQL before pagination, so `total` in the response
+ * describes the filtered result set.
+ */
+export interface PaperListQuery {
+  page?: number;
+  per_page?: number;
+  /** Case-insensitive substring search over title and DOI. */
+  q?: string;
+  is_favorite?: boolean;
+  read_status?: ReadStatus;
+  sort?: PaperSort;
+}
+
 // ---------------------------------------------------------------------------
 // Workspace / personal library state (Task 07.3-T1)
 // ---------------------------------------------------------------------------
@@ -66,6 +92,11 @@ export interface PaperLibraryState {
   paper_id: number;
   is_favorite: boolean;
   read_status: ReadStatus;
+}
+
+/** Batch response of `GET /api/v1/papers/library-states` (Task 07.6.3). */
+export interface PaperLibraryStateBatchResponse {
+  items: PaperLibraryState[];
 }
 
 /** Partial update of library state; at least one field is required. */

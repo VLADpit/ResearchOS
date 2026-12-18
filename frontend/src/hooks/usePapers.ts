@@ -1,19 +1,24 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { fetchPaper, fetchPapers, searchPapers } from '../api/papers';
 import { queryClient } from '../lib/queryClient';
-import type { PaperSearchRequest } from '../types/api';
+import type { PaperListQuery, PaperSearchRequest } from '../types/api';
 
 export const paperKeys = {
   all: ['papers'] as const,
-  list: (page: number) => ['papers', 'list', page] as const,
+  list: (query: PaperListQuery) => ['papers', 'list', query] as const,
   detail: (paperId: number) => ['papers', 'detail', paperId] as const,
 };
 
-/** Paginated local research library. */
-export function usePapers(page: number) {
+/**
+ * Paginated local research library. Filters (`q`, `is_favorite`,
+ * `read_status`) and `sort` are part of the server request and of the query
+ * key: TanStack Query caches each filter combination separately, and the
+ * response `total` already describes the filtered set.
+ */
+export function usePapers(query: PaperListQuery) {
   return useQuery({
-    queryKey: paperKeys.list(page),
-    queryFn: ({ signal }) => fetchPapers(page, 20, signal),
+    queryKey: paperKeys.list(query),
+    queryFn: ({ signal }) => fetchPapers(query, signal),
   });
 }
 

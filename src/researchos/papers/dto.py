@@ -1,8 +1,25 @@
 from dataclasses import dataclass, field
 from datetime import date
+from enum import StrEnum
 from typing import Any
 
 from researchos.papers.models import Paper
+
+
+class PaperListSort(StrEnum):
+    """Deterministic sort orders for the local library listing.
+
+    Every order appends ``id`` as a tie-breaker so rows sharing the sort
+    key (for example the shared transaction timestamp of one bulk insert)
+    remain orderable across pages. ``publication_year`` sorts place papers
+    without a year last in both directions.
+    """
+
+    NEWEST = "newest"
+    OLDEST = "oldest"
+    TITLE = "title"
+    YEAR_DESC = "year_desc"
+    YEAR_ASC = "year_asc"
 
 
 @dataclass(slots=True, eq=True)

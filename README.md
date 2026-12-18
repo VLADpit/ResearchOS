@@ -588,7 +588,7 @@ Implemented endpoints (versioned under `/api/v1`):
 | Method | Endpoint | Purpose |
 |---|---|---|
 | `POST` | `/api/v1/papers/search` | Search external scholarly sources and persist results |
-| `GET` | `/api/v1/papers` | List locally stored papers |
+| `GET` | `/api/v1/papers` | List locally stored papers; server-side filters `q` (title/DOI search), `is_favorite`, `read_status`, `sort` (`newest`/`oldest`/`title`/`year_desc`/`year_asc`); `total` reflects the filtered set |
 | `GET` | `/api/v1/papers/{paper_id}` | Retrieve a paper by local ID |
 
 ### Workspace API (personal library state and reading position)
@@ -600,6 +600,7 @@ User-owned state lives in separate tables referencing `papers.id` (Tasks
 |---|---|---|
 | `GET` | `/api/v1/papers/{paper_id}/library-state` | Favorite flag and read status (defaults when never saved) |
 | `PATCH` | `/api/v1/papers/{paper_id}/library-state` | Partially update `is_favorite` / `read_status` |
+| `GET` | `/api/v1/papers/library-states?paper_ids=1&paper_ids=2` | Batch library states of up to 100 papers in one request (no N+1); missing state rows come back as defaults, unknown IDs are omitted |
 | `GET` | `/api/v1/papers/{paper_id}/reading-position` | Saved reading position or `null` |
 | `PUT` | `/api/v1/papers/{paper_id}/reading-position` | Save or fully replace the reading position |
 | `DELETE` | `/api/v1/papers/{paper_id}/reading-position` | Delete the saved position (idempotent) |

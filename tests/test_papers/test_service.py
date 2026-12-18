@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from researchos.papers.dto import InternalPaperDTO
+from researchos.papers.dto import InternalPaperDTO, PaperListSort
 from researchos.papers.models import Paper
 from researchos.papers.repository import PaperRepository
 from researchos.papers.service import PaperService, ServiceValidationError
@@ -88,6 +88,7 @@ class FakeRepository:
         self.list_result: tuple[list[Paper], int] = ([], 0)
         self.get_result: Paper | None = None
         self.list_calls: list[tuple[int, int]] = []
+        self.list_filters: dict[str, object] = {}
         self.get_calls: list[int] = []
 
     async def save_many(self, papers) -> list[Paper]:
@@ -106,8 +107,23 @@ class FakeRepository:
         self.get_calls.append(paper_id)
         return self.get_result
 
-    async def list_papers(self, page: int, per_page: int) -> tuple[list[Paper], int]:
+    async def list_papers(
+        self,
+        page: int,
+        per_page: int,
+        *,
+        search: str | None = None,
+        is_favorite: bool | None = None,
+        read_status: str | None = None,
+        sort: object = None,
+    ) -> tuple[list[Paper], int]:
         self.list_calls.append((page, per_page))
+        self.list_filters = {
+            "search": search,
+            "is_favorite": is_favorite,
+            "read_status": read_status,
+            "sort": sort,
+        }
         return self.list_result
 
 
@@ -246,6 +262,12 @@ class TestLocalLibrary:
         result = await service.list_papers(page=2, per_page=5)
 
         assert repo.list_calls == [(2, 5)]
+        assert repo.list_filters == {
+            "search": None,
+            "is_favorite": None,
+            "read_status": None,
+            "sort": PaperListSort.NEWEST,
+        }
         assert result.papers == [paper]
         # Local database count, not a provider count.
         assert result.total == 12
@@ -254,6 +276,40 @@ class TestLocalLibrary:
         # Read-only operation: no transaction opened.
         assert session.events == []
         assert provider.calls == []
+
+    async def test_list_papers_forwards_filters_and_normalizes_search(self) -> None:
+        repo = FakeRepository()
+        service, _ = _build_service(FakeProvider(), FakeSession(), repo)
+
+        await service.list_papers(
+            page=1,
+            per_page=10,
+            search="  quantum  ",
+            is_favorite=True,
+            read_status="read",
+            sort=PaperListSort.TITLE,
+        )
+
+        assert repo.list_filters == {
+            "search": "quantum",
+            "is_favorite": True,
+            "read_status": "read",
+            "sort": PaperListSort.TITLE,
+        }
+
+    async def test_list_papers_whitespace_only_search_is_dropped(self) -> None:
+        repo = FakeRepository()
+        service, _ = _build_service(FakeProvider(), FakeSession(), repo)
+
+        await service.list_papers(search="   ")
+
+        assert repo.list_filters["search"] is None
+
+    async def test_list_papers_invalid_read_status_rejected(self) -> None:
+        service, _ = _build_service(FakeProvider(), FakeSession())
+
+        with pytest.raises(ServiceValidationError):
+            await service.list_papers(read_status="bogus")
 
     async def test_get_paper_returns_existing_paper(self) -> None:
         paper = Paper(id=7, source="openalex", external_id="W7", title="Stored")

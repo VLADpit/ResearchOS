@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient, useQueries } from '@tanstack/react-query';
-import { fetchLibraryState, patchLibraryState } from '../api/workspace';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { fetchLibraryState, fetchLibraryStates, patchLibraryState } from '../api/workspace';
 import type {
   PaperLibraryState,
   PatchLibraryStateRequest,
@@ -9,6 +9,7 @@ import type {
 export const libraryStateKeys = {
   all: ['library-state'] as const,
   detail: (paperId: number) => [...libraryStateKeys.all, paperId] as const,
+  batch: (paperIds: number[]) => [...libraryStateKeys.all, 'batch', [...paperIds].sort((a, b) => a - b)] as const,
 };
 
 /** Library state of one paper; defaults when never saved. */
@@ -20,15 +21,28 @@ export function useLibraryState(paperId: number | null) {
   });
 }
 
-/** Library states of several papers (results align with `paperIds` order). */
+/**
+ * Batch library states of several papers in a single request
+ * (`GET /api/v1/papers/library-states`), replacing the previous per-paper
+ * `useQueries` fan-out (N+1). Use `indexStatesById` on the result to look
+ * states up by `paper_id`.
+ */
 export function useLibraryStates(paperIds: number[]) {
-  return useQueries({
-    queries: paperIds.map((paperId) => ({
-      queryKey: libraryStateKeys.detail(paperId),
-      queryFn: ({ signal }: { signal?: AbortSignal }) => fetchLibraryState(paperId, signal),
-      enabled: paperId > 0,
-    })),
+  return useQuery({
+    queryKey: libraryStateKeys.batch(paperIds),
+    queryFn: async ({ signal }) => {
+      const response = await fetchLibraryStates(paperIds, signal);
+      return response.items;
+    },
+    enabled: paperIds.length > 0,
   });
+}
+
+/** Index a batch response by `paper_id` for O(1) card lookups. */
+export function indexStatesById(
+  states: PaperLibraryState[],
+): Record<number, PaperLibraryState> {
+  return Object.fromEntries(states.map((state) => [state.paper_id, state]));
 }
 
 const READ_STATUS_CYCLE: Readonly<Record<ReadStatus, ReadStatus>> = {

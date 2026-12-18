@@ -5,7 +5,9 @@ workspace services and serialize results into public schemas. No SQL or
 business logic lives here.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from researchos.api.deps import (
     get_reading_position_service,
@@ -19,6 +21,7 @@ from researchos.workspace.exceptions import (
     StructuredExtractionNotFoundError,
 )
 from researchos.workspace.schemas import (
+    PaperLibraryStateBatchResponse,
     PaperLibraryStateResponse,
     PaperLibraryStateUpdate,
     ReadingPositionResponse,
@@ -49,6 +52,43 @@ def _to_response(dto: ReadingPositionDTO) -> ReadingPositionResponse:
         section_id=dto.section_id,
         paragraph_index=dto.paragraph_index,
         updated_at=dto.updated_at,
+    )
+
+
+@router.get(
+    "/library-states",
+    response_model=PaperLibraryStateBatchResponse,
+)
+async def get_library_states_batch(
+    paper_ids: Annotated[
+        list[int],
+        Query(
+            min_length=1,
+            max_length=100,
+            description=(
+                "Repeated query parameter with 1..100 paper IDs "
+                "(e.g. ?paper_ids=1&paper_ids=2). Unknown IDs are omitted."
+            ),
+        ),
+    ],
+    service: PaperLibraryStateService = Depends(get_workspace_service),  # noqa: B008
+) -> PaperLibraryStateBatchResponse:
+    """Return the library state of many papers in one request (no N+1).
+
+    Papers without a persisted state row are returned with the defaults
+    (not favorite, ``unread``); IDs of papers that do not exist are omitted.
+    An empty list or a non-integer ID yields HTTP 422.
+    """
+    states = await service.get_library_states(paper_ids)
+    return PaperLibraryStateBatchResponse(
+        items=[
+            PaperLibraryStateResponse(
+                paper_id=state.paper_id,
+                is_favorite=state.is_favorite,
+                read_status=ReadStatus(state.read_status),
+            )
+            for state in states
+        ]
     )
 
 

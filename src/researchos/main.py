@@ -168,13 +168,16 @@ def create_app() -> FastAPI:
         )
 
     api_v1 = APIRouter(prefix="/api/v1")
+    # The workspace router is included before the papers router so its
+    # static `/papers/library-states` route is matched before the papers
+    # `/{paper_id}` route (FastAPI resolves routes in registration order).
+    api_v1.include_router(workspace_router, prefix="/papers", tags=["workspace"])
     api_v1.include_router(papers_router, prefix="/papers", tags=["papers"])
     api_v1.include_router(papers_documents_router, prefix="/papers", tags=["documents"])
     api_v1.include_router(openaccess_router, prefix="/papers", tags=["open-access"])
     api_v1.include_router(documents_router, prefix="/documents", tags=["documents"])
     api_v1.include_router(translation_router, prefix="/documents", tags=["translation"])
     api_v1.include_router(visual_router, prefix="/documents", tags=["visual-assets"])
-    api_v1.include_router(workspace_router, prefix="/papers", tags=["workspace"])
     app.include_router(api_v1)
 
     # Health endpoints stay outside API versioning by design.

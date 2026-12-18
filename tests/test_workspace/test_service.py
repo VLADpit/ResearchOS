@@ -4,7 +4,7 @@ No database access: the service is exercised with in-memory doubles, mirroring
 ``tests/test_papers/test_api.py``.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
@@ -58,11 +58,18 @@ class FakeSession:
 
 
 class FakePaperRepository:
-    def __init__(self, paper: Paper | None = None) -> None:
+    def __init__(self, paper: Paper | None = None, existing_ids: set[int] | None = None) -> None:
         self._paper = paper
+        self._existing_ids = existing_ids
 
     async def get_by_id(self, paper_id: int) -> Paper | None:
         return self._paper
+
+    async def get_existing_ids(self, paper_ids: Sequence[int]) -> list[int]:
+        if self._existing_ids is None:
+            # Mirror the real semantics on top of the single-paper double.
+            return [paper_id for paper_id in paper_ids if self._paper is not None]
+        return [paper_id for paper_id in paper_ids if paper_id in self._existing_ids]
 
 
 class FakeLibraryStateRepository:
@@ -70,9 +77,16 @@ class FakeLibraryStateRepository:
         self._state = state
         self.create_calls: list[tuple[int, bool, str]] = []
         self.update_calls: list[tuple[int, bool | None, str | None]] = []
+        self.get_states_calls: list[Sequence[int]] = []
 
     async def get_state(self, paper_id: int) -> PaperLibraryState | None:
         return self._state
+
+    async def get_states(self, paper_ids: Sequence[int]) -> dict[int, PaperLibraryState]:
+        self.get_states_calls.append(paper_ids)
+        if self._state is None:
+            return {}
+        return {paper_id: self._state for paper_id in paper_ids if paper_id == self._state.paper_id}
 
     async def create_state(
         self,
@@ -199,3 +213,55 @@ class TestUpdateLibraryState:
 
         with pytest.raises(PaperNotFoundError):
             await service.update_library_state(999999, is_favorite=True)
+
+
+class TestGetLibraryStatesBatch:
+    async def test_returns_defaults_for_papers_without_state_rows(self) -> None:
+        service = _build_service(paper=_make_paper(), state=None)
+
+        dtos = await service.get_library_states([1, 2])
+
+        assert dtos == [PaperLibraryStateDTO(paper_id=1), PaperLibraryStateDTO(paper_id=2)]
+        # The bulk lookup ran as a single repository query, not N+1.
+        assert len(service._repository.get_states_calls) == 1
+
+    async def test_returns_persisted_state_when_row_exists(self) -> None:
+        service = _build_service(
+            paper=_make_paper(),
+            state=_make_state(paper_id=2, is_favorite=True, read_status="read"),
+        )
+
+        dtos = await service.get_library_states([1, 2])
+
+        assert dtos == [
+            PaperLibraryStateDTO(paper_id=1),
+            PaperLibraryStateDTO(paper_id=2, is_favorite=True, read_status="read"),
+        ]
+
+    async def test_omits_unknown_paper_ids(self) -> None:
+        service = _build_service(
+            paper=_make_paper(),
+            state=None,
+        )
+        service._papers = FakePaperRepository(existing_ids={1})
+
+        dtos = await service.get_library_states([1, 999999])
+
+        assert dtos == [PaperLibraryStateDTO(paper_id=1)]
+
+    async def test_collapses_duplicates_keeping_first_occurrence(self) -> None:
+        service = _build_service(
+            paper=_make_paper(),
+            state=_make_state(paper_id=2, is_favorite=True),
+        )
+        service._papers = FakePaperRepository(existing_ids={2, 1})
+
+        dtos = await service.get_library_states([2, 1, 2])
+
+        assert [dto.paper_id for dto in dtos] == [2, 1]
+
+    async def test_empty_input_returns_empty_list_without_queries(self) -> None:
+        service = _build_service(paper=_make_paper(), state=None)
+
+        assert await service.get_library_states([]) == []
+        assert service._repository.get_states_calls == []

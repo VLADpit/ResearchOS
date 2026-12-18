@@ -14,9 +14,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from researchos.papers.dto import InternalPaperDTO
+from researchos.papers.dto import InternalPaperDTO, PaperListSort
 from researchos.papers.models import Paper
 from researchos.papers.repository import PaperRepository
+from researchos.workspace.models import PaperLibraryState
 
 
 def _make_dto(
@@ -226,6 +227,188 @@ class TestListPapers:
         # Repeated listing is stable.
         again, _ = await repo.list_papers(page=1, per_page=10)
         assert [p.id for p in again] == [p.id for p in papers]
+
+
+async def _add_state(
+    session: AsyncSession,
+    paper: Paper,
+    *,
+    is_favorite: bool = False,
+    read_status: str = "unread",
+) -> None:
+    """Insert one library-state row for an existing paper."""
+    session.add(
+        PaperLibraryState(
+            paper_id=paper.id,
+            is_favorite=is_favorite,
+            read_status=read_status,
+        )
+    )
+    await session.flush()
+
+
+class TestListPapersFilters:
+    async def test_search_matches_title_case_insensitively(self, pg_session: AsyncSession) -> None:
+        repo = PaperRepository(pg_session)
+        saved = await repo.save_many(
+            [
+                _make_dto(external_id="W1", title="Quantum machine learning"),
+                _make_dto(external_id="W2", title="Classical algorithms"),
+            ]
+        )
+        papers, total = await repo.list_papers(page=1, per_page=10, search="QUANTUM")
+        assert total == 1
+        assert [p.external_id for p in papers] == ["W1"]
+        assert saved[0].external_id == "W1"
+
+    async def test_search_matches_doi(self, pg_session: AsyncSession) -> None:
+        repo = PaperRepository(pg_session)
+        await repo.save_many(
+            [
+                _make_dto(external_id="W1", title="A", doi="10.1000/special-doi"),
+                _make_dto(external_id="W2", title="B", doi=None),
+            ]
+        )
+        papers, total = await repo.list_papers(page=1, per_page=10, search="special-doi")
+        assert total == 1
+        assert [p.external_id for p in papers] == ["W1"]
+
+    async def test_search_escapes_like_wildcards(self, pg_session: AsyncSession) -> None:
+        repo = PaperRepository(pg_session)
+        await repo.save_many(
+            [
+                _make_dto(external_id="W1", title="100% pure graphene"),
+                _make_dto(external_id="W2", title="Anything else"),
+            ]
+        )
+        # "%" must be matched literally, not as a wildcard.
+        papers, total = await repo.list_papers(page=1, per_page=10, search="100%")
+        assert total == 1
+        assert [p.external_id for p in papers] == ["W1"]
+
+    async def test_favorite_filter_treats_missing_state_as_false(
+        self, pg_session: AsyncSession
+    ) -> None:
+        repo = PaperRepository(pg_session)
+        saved = await repo.save_many(
+            [_make_dto(external_id="W1", title="A"), _make_dto(external_id="W2", title="B")]
+        )
+        await _add_state(pg_session, saved[0], is_favorite=True)
+
+        favorites, total = await repo.list_papers(page=1, per_page=10, is_favorite=True)
+        assert total == 1
+        assert [p.external_id for p in favorites] == ["W1"]
+
+        others, total = await repo.list_papers(page=1, per_page=10, is_favorite=False)
+        assert total == 1
+        assert [p.external_id for p in others] == ["W2"]
+
+    async def test_read_status_filter_treats_missing_state_as_unread(
+        self, pg_session: AsyncSession
+    ) -> None:
+        repo = PaperRepository(pg_session)
+        saved = await repo.save_many(
+            [
+                _make_dto(external_id="W1", title="A"),
+                _make_dto(external_id="W2", title="B"),
+                _make_dto(external_id="W3", title="C"),
+            ]
+        )
+        await _add_state(pg_session, saved[0], read_status="read")
+        await _add_state(pg_session, saved[1], read_status="in_progress")
+
+        unread, total = await repo.list_papers(page=1, per_page=10, read_status="unread")
+        assert total == 1
+        assert [p.external_id for p in unread] == ["W3"]
+
+        in_progress, _ = await repo.list_papers(page=1, per_page=10, read_status="in_progress")
+        assert [p.external_id for p in in_progress] == ["W2"]
+
+    async def test_count_and_pagination_apply_before_limit(self, pg_session: AsyncSession) -> None:
+        repo = PaperRepository(pg_session)
+        saved = await repo.save_many(
+            [_make_dto(external_id=f"W{i}", title=f"Paper {i}") for i in range(1, 11)]
+        )
+        # Mark only the last two inserts as favorites.
+        for paper in saved[-2:]:
+            await _add_state(pg_session, paper, is_favorite=True)
+
+        page1, total = await repo.list_papers(page=1, per_page=3, is_favorite=True)
+        # The count reflects the filtered set (2), not the whole table (10).
+        assert total == 2
+        assert len(page1) == 2
+
+        page2, total2 = await repo.list_papers(page=2, per_page=3, is_favorite=True)
+        assert total2 == 2
+        assert page2 == []
+
+    async def test_combined_filters_search_and_state(self, pg_session: AsyncSession) -> None:
+        repo = PaperRepository(pg_session)
+        saved = await repo.save_many(
+            [
+                _make_dto(external_id="W1", title="Quantum A"),
+                _make_dto(external_id="W2", title="Quantum B"),
+            ]
+        )
+        await _add_state(pg_session, saved[1], is_favorite=True)
+
+        papers, total = await repo.list_papers(
+            page=1, per_page=10, search="quantum", is_favorite=True
+        )
+        assert total == 1
+        assert [p.external_id for p in papers] == ["W2"]
+
+
+class TestListPapersSorts:
+    async def test_title_sort_with_id_tie_breaker(self, pg_session: AsyncSession) -> None:
+        repo = PaperRepository(pg_session)
+        await repo.save_many(
+            [
+                # Lowercase titles keep the expectation collation-independent.
+                _make_dto(external_id="W1", title="alpha"),
+                _make_dto(external_id="W2", title="alpha"),
+                _make_dto(external_id="W3", title="beta"),
+            ]
+        )
+        papers, total = await repo.list_papers(page=1, per_page=10, sort=PaperListSort.TITLE)
+        assert total == 3
+        # Equal titles are ordered deterministically by the id tie-breaker.
+        assert [p.external_id for p in papers] == ["W1", "W2", "W3"]
+
+    async def test_year_sort_places_missing_years_last(self, pg_session: AsyncSession) -> None:
+        repo = PaperRepository(pg_session)
+        await repo.save_many(
+            [
+                _make_dto(external_id="W1", title="A", publication_year=2020),
+                _make_dto(external_id="W2", title="B", publication_year=None),
+                _make_dto(external_id="W3", title="C", publication_year=2024),
+            ]
+        )
+        desc, _ = await repo.list_papers(page=1, per_page=10, sort=PaperListSort.YEAR_DESC)
+        assert [p.external_id for p in desc] == ["W3", "W1", "W2"]
+        asc, _ = await repo.list_papers(page=1, per_page=10, sort=PaperListSort.YEAR_ASC)
+        # Ascending order: 2020 before 2024; the missing year stays last.
+        assert [p.external_id for p in asc] == ["W1", "W3", "W2"]
+
+    async def test_oldest_sort_reverses_newest(self, pg_session: AsyncSession) -> None:
+        repo = PaperRepository(pg_session)
+        await repo.save_many(
+            [_make_dto(external_id=f"W{i}", title=f"Paper {i}") for i in range(1, 4)]
+        )
+        papers, _ = await repo.list_papers(page=1, per_page=10, sort=PaperListSort.OLDEST)
+        assert [p.external_id for p in papers] == ["W1", "W2", "W3"]
+
+
+class TestGetExistingIds:
+    async def test_returns_only_existing_ids(self, pg_session: AsyncSession) -> None:
+        repo = PaperRepository(pg_session)
+        saved = await repo.save_many([_make_dto(external_id="W1"), _make_dto(external_id="W2")])
+        existing = await repo.get_existing_ids([saved[0].id, 999_999, saved[1].id])
+        assert set(existing) == {saved[0].id, saved[1].id}
+
+    async def test_empty_input_returns_empty_list(self, pg_session: AsyncSession) -> None:
+        repo = PaperRepository(pg_session)
+        assert await repo.get_existing_ids([]) == []
 
 
 class TestConcurrentSaves:
