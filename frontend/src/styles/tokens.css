@@ -1,0 +1,168 @@
+/* ==========================================================================
+   ResearchOS design tokens — single source of truth (Task 07.6.1, stage 1).
+   Primitive palette -> semantic tokens -> component styles (global.css).
+   Light is the default theme; dark is applied by setting data-theme="dark"
+   on <html> (resolved by src/lib/theme.ts from the user setting or the OS
+   preference). No web fonts are loaded: system font stacks only (Tauri CSP).
+   ========================================================================== */
+
+:root {
+  /* ---------- Primitive palette (theme-independent) ---------- */
+  --palette-gray-0: #ffffff;
+  --palette-gray-50: #f6f7f9;
+  --palette-gray-100: #eef0f3;
+  --palette-gray-200: #e3e6ea;
+  --palette-gray-300: #c9cfd6;
+  --palette-gray-500: #5b6672;
+  --palette-gray-700: #333c48;
+  --palette-gray-900: #1c2430;
+
+  --palette-blue-50: #eaf1fb;
+  --palette-blue-100: #d5e3f7;
+  --palette-blue-600: #2f5db3;
+  --palette-blue-700: #2456a6;
+  --palette-blue-800: #1b427f;
+
+  --palette-green-50: #e6f4ec;
+  --palette-green-600: #1d7a46;
+  --palette-green-700: #155c34;
+
+  --palette-red-50: #fbeae9;
+  --palette-red-100: #f0c4c1;
+  --palette-red-600: #b3372f;
+  --palette-red-700: #8c2a24;
+
+  --palette-amber-50: #fdf3e7;
+  --palette-amber-100: #f3dcc2;
+  --palette-amber-600: #b45309;
+  --palette-amber-700: #8a4206;
+
+  /* Dark-theme surfaces and accents */
+  --palette-slate-900: #171b21;
+  --palette-slate-800: #1f242c;
+  --palette-slate-700: #262c35;
+  --palette-slate-border: #313844;
+  --palette-slate-border-strong: #3d4756;
+  --palette-slate-text: #e8ebef;
+  --palette-slate-muted: #9aa5b1;
+  --palette-blue-300: #8ab0e8;
+  --palette-green-300: #6fcf97;
+  --palette-green-900: #1d3327;
+  --palette-red-300: #ef8a80;
+  --palette-red-900: #3a2320;
+  --palette-amber-300: #e8b469;
+  --palette-amber-900: #3a2d1c;
+  --palette-accent-surface-dark: #24344d;
+
+  /* ---------- Typography ---------- */
+  --font-ui:
+    'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
+  --font-read: Georgia, 'Times New Roman', serif;
+  --font-mono: 'Cascadia Code', Consolas, 'Courier New', monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.3125rem;
+  --text-2xl: 1.625rem;
+  --text-read: 1.125rem;
+
+  --leading-tight: 1.3;
+  --leading-normal: 1.55;
+  --leading-read: 1.7;
+  --leading-parallel: 1.6;
+
+  /* ---------- Spacing (4px base) ---------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* ---------- Radii ---------- */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* ---------- Elevation ---------- */
+  --shadow-sm: 0 1px 2px rgb(16 24 40 / 0.05), 0 1px 3px rgb(16 24 40 / 0.06);
+  --shadow-md: 0 4px 12px rgb(16 24 40 / 0.1);
+  --shadow-lg: 0 12px 32px rgb(16 24 40 / 0.18);
+
+  /* ---------- Z-index (single source; no ad-hoc values) ---------- */
+  --z-sticky: 10;
+  --z-dropdown: 30;
+  --z-toast: 40;
+  --z-modal: 50;
+
+  /* ---------- Layout ---------- */
+  --sidebar-width: 232px;
+  --sidebar-rail-width: 56px;
+  --content-max: 1080px;
+  --touch-target: 32px;
+
+  /* ---------- Semantic tokens: light theme (default) ---------- */
+  --surface-app: var(--palette-gray-50);
+  --surface-raised: var(--palette-gray-0);
+  --surface-sunken: var(--palette-gray-100);
+  --surface-accent: var(--palette-blue-50);
+
+  --border-subtle: var(--palette-gray-200);
+  --border-strong: var(--palette-gray-300);
+
+  --text-primary: var(--palette-gray-900);
+  --text-secondary: var(--palette-gray-500);
+  --text-accent: var(--palette-blue-700);
+  --text-on-accent: var(--palette-gray-0);
+  --focus-ring: var(--palette-blue-700);
+
+  --status-info-fg: var(--palette-blue-800);
+  --status-info-bg: var(--palette-blue-50);
+  --status-success-fg: var(--palette-green-700);
+  --status-success-bg: var(--palette-green-50);
+  --status-danger-fg: var(--palette-red-600);
+  --status-danger-bg: var(--palette-red-50);
+  --status-warning-fg: var(--palette-amber-600);
+  --status-warning-bg: var(--palette-amber-50);
+  --status-neutral-fg: var(--palette-gray-500);
+  --status-neutral-bg: var(--palette-gray-100);
+}
+
+/* ---------- Semantic tokens: dark theme ----------
+   Applied by <html data-theme="dark"> (see src/lib/theme.ts). Foreground /
+   background status pairs keep WCAG AA contrast on the dark surfaces. */
+[data-theme='dark'] {
+  --surface-app: var(--palette-slate-900);
+  --surface-raised: var(--palette-slate-800);
+  --surface-sunken: var(--palette-slate-700);
+  --surface-accent: var(--palette-accent-surface-dark);
+
+  --border-subtle: var(--palette-slate-border);
+  --border-strong: var(--palette-slate-border-strong);
+
+  --text-primary: var(--palette-slate-text);
+  --text-secondary: var(--palette-slate-muted);
+  --text-accent: var(--palette-blue-300);
+  --text-on-accent: var(--palette-gray-0);
+  --focus-ring: var(--palette-blue-300);
+
+  --status-info-fg: var(--palette-blue-300);
+  --status-info-bg: var(--palette-accent-surface-dark);
+  --status-success-fg: var(--palette-green-300);
+  --status-success-bg: var(--palette-green-900);
+  --status-danger-fg: var(--palette-red-300);
+  --status-danger-bg: var(--palette-red-900);
+  --status-warning-fg: var(--palette-amber-300);
+  --status-warning-bg: var(--palette-amber-900);
+  --status-neutral-fg: var(--palette-slate-muted);
+  --status-neutral-bg: var(--palette-slate-700);
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-md: 0 4px 12px rgb(0 0 0 / 0.45);
+  --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.55);
+}

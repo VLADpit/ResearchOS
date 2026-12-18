@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { Breadcrumbs } from '../../components/Breadcrumbs';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorMessage } from '../../components/ErrorMessage';
 import { Spinner } from '../../components/Spinner';
+import { usePaper } from '../../hooks/usePapers';
 import {
   useReadingPosition,
   useSaveReadingPosition,
@@ -68,6 +70,8 @@ export function ReaderPage() {
   const documentId = parseIds(rawDocumentId);
 
   const document = useReaderDocument(documentId ?? -1);
+  // Cached paper detail powers the human-readable breadcrumb (audit §2.3).
+  const paper = usePaper(paperId ?? -1);
   const structured = useReaderStructured(documentId ?? -1);
   const artifact = structured.data?.available ? structured.data.extraction : null;
   const artifactId = artifact?.id ?? null;
@@ -271,13 +275,13 @@ export function ReaderPage() {
   const backHref = `/papers/${paperId}`;
   return (
     <div className="page reader-page">
-      <nav className="breadcrumb" aria-label="Навигация">
-        <Link to="/">Библиотека</Link>
-        <span aria-hidden="true"> / </span>
-        <Link to={backHref}>Статья #{paperId}</Link>
-        <span aria-hidden="true"> / </span>
-        <span>Читалка</span>
-      </nav>
+      <Breadcrumbs
+        items={[
+          { label: 'Библиотека', to: '/' },
+          { label: paper.data?.title ?? `Статья #${paperId}`, to: backHref },
+          { label: 'Читалка' },
+        ]}
+      />
 
       {document.isPending ? <Spinner label="Загрузка документа…" /> : null}
       {document.isError ? (

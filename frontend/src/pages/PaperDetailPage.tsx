@@ -1,4 +1,5 @@
 import { Link, useParams } from 'react-router-dom';
+import { Breadcrumbs } from '../components/Breadcrumbs';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Spinner } from '../components/Spinner';
@@ -45,11 +46,12 @@ export function PaperDetailPage() {
 
   return (
     <div className="page">
-      <nav className="breadcrumb" aria-label="Навигация">
-        <Link to="/">Библиотека</Link>
-        <span aria-hidden="true"> / </span>
-        <span>Статья #{paperId}</span>
-      </nav>
+      <Breadcrumbs
+        items={[
+          { label: 'Библиотека', to: '/' },
+          { label: paper.data?.title ?? `Статья #${paperId}` },
+        ]}
+      />
 
       {paper.isPending ? <Spinner /> : null}
       {paper.isError ? (

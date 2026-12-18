@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useShowToast } from '../../hooks/useShowToast';
 import {
   cycleReadStatus,
   usePatchLibraryState,
@@ -10,6 +11,14 @@ const FAVORITE_LABELS: Readonly<Record<'true' | 'false', string>> = {
   true: 'Убрать из избранного',
   false: 'Добавить в избранное',
 };
+
+/** Toast text for a confirmed save (audit §7.4: short success toasts). */
+function describePatch(patch: PatchLibraryStateRequest): string {
+  if (patch.is_favorite !== undefined) {
+    return patch.is_favorite ? 'Добавлено в избранное' : 'Убрано из избранного';
+  }
+  return 'Статус чтения обновлён';
+}
 
 interface LibraryStateControlsProps {
   paperId: number;
@@ -29,6 +38,7 @@ export function LibraryStateControls({
   variant = 'compact',
 }: LibraryStateControlsProps) {
   const patchLibrary = usePatchLibraryState();
+  const showToast = useShowToast();
   const [saveError, setSaveError] = useState<unknown>(null);
   const [lastPatch, setLastPatch] = useState<PatchLibraryStateRequest | null>(
     null,
@@ -41,11 +51,17 @@ export function LibraryStateControls({
   const save = (patch: PatchLibraryStateRequest) => {
     setSaveError(null);
     setLastPatch(patch);
-    void patchLibrary.mutateAsync({ paperId, patch }).catch((error) => {
-      // onError in the hook already rolled back the optimistic update;
-      // surface a stable error next to the controls instead.
-      setSaveError(error);
-    });
+    void patchLibrary
+      .mutateAsync({ paperId, patch })
+      .then(() => {
+        // The toast only appears after the backend confirmed the save.
+        showToast(describePatch(patch), 'success');
+      })
+      .catch((error) => {
+        // onError in the hook already rolled back the optimistic update;
+        // surface a stable error next to the controls instead.
+        setSaveError(error);
+      });
   };
 
   const retry = () => {

@@ -23,28 +23,29 @@ function isTauriRuntime(): boolean {
 }
 
 /**
- * Default backend origin for packaged desktop builds: the backend runs as a
- * separate local process at 127.0.0.1. The Vite dev proxy only exists in
- * browser/dev-server mode, so the packaged app must use an absolute origin.
- * Override it with `VITE_API_BASE_URL` at build time when needed.
+ * Same-origin base for browser and Tauri dev modes: `/api` and `/health` go
+ * through the Vite dev proxy. An explicit `VITE_API_BASE_URL` overrides it.
+ * Packaged desktop builds never use this path: their backend origin is the
+ * ephemeral loopback port from the fixed 8765-8774 range reported by the
+ * supervisor (`get_runtime_config`), which is exactly what the CSP
+ * `connect-src` list allows in `tauri.conf.json`. A hardcoded fallback
+ * origin here would desynchronise from that list and be blocked by the
+ * WebView (Task 07.6.2).
  */
-const TAURI_BACKEND_ORIGIN = 'http://127.0.0.1:8000';
-
 function resolveBaseUrl(): string {
   const raw = import.meta.env.VITE_API_BASE_URL;
   if (typeof raw === 'string' && raw.trim() !== '') {
     return raw.trim().replace(/\/+$/, '');
   }
-  // Packaged desktop build: the WebView origin is tauri:// (or
-  // http://tauri.localhost), where same-origin `/api` requests would target
-  // a static asset host with no backend, so an absolute origin is required.
-  // In Tauri *dev* the window loads the Vite dev server origin, so
-  // same-origin `/api` goes through the Vite dev proxy just like in a
-  // browser; bypassing the proxy there would needlessly require CORS.
-  if (isTauriRuntime() && !import.meta.env.DEV) {
-    return TAURI_BACKEND_ORIGIN;
-  }
   return '';
+}
+
+function stripTrailingSlashes(url: string): string {
+  return url.replace(/\/+$/, '');
+}
+
+function isPackagedTauri(): boolean {
+  return isTauriRuntime() && !import.meta.env.DEV;
 }
 
 const API_PREFIX = '/api/v1';
@@ -65,7 +66,6 @@ interface TauriInternals {
 }
 
 let runtimeConfigPromise: Promise<RuntimeConfig | null> | null = null;
-let resolvedRuntimeConfig: RuntimeConfig | null = null;
 
 function tauriInvoke<T>(cmd: string): Promise<T> {
   const internals = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals })
@@ -78,18 +78,15 @@ function tauriInvoke<T>(cmd: string): Promise<T> {
 
 /**
  * Loads (and caches) the supervisor runtime configuration. Returns null in
- * browser/dev mode and when the IPC call fails, so the client degrades to
- * the historical behaviour instead of crashing.
+ * browser/dev mode and when the IPC call fails (the failure cache is reset
+ * so the next request retries instead of crashing).
  */
 function loadRuntimeConfig(): Promise<RuntimeConfig | null> {
   if (!isTauriRuntime() || import.meta.env.DEV) {
     return Promise.resolve(null);
   }
   if (!runtimeConfigPromise) {
-    runtimeConfigPromise = tauriInvoke<RuntimeConfig>('get_runtime_config').then((config) => {
-      resolvedRuntimeConfig = config;
-      return config;
-    });
+    runtimeConfigPromise = tauriInvoke<RuntimeConfig>('get_runtime_config');
   }
   return runtimeConfigPromise.catch(() => {
     // Allow a retry on the next request: the supervisor may still be
@@ -99,17 +96,78 @@ function loadRuntimeConfig(): Promise<RuntimeConfig | null> {
   });
 }
 
+interface RequestTarget {
+  origin: string;
+  token: string | null;
+}
+
+/** User-safe message when the packaged-build runtime origin is unknown. */
+const BACKEND_NOT_READY_MESSAGE =
+  'Backend не готов. Перезапустите приложение, если ошибка повторяется.';
+
 /**
- * Full URL for an API path using the same origin resolution as `apiRequest`.
- * Needed by non-JSON consumers (e.g. visual asset content fetched as a Blob
- * for Tauri-safe `blob:` URLs instead of a cross-origin `<img src>`).
- * Uses the cached supervisor runtime origin when it is already known.
+ * Resolves the backend request target for packaged desktop builds: the
+ * supervisor runtime origin plus the per-run API token. Returns null when
+ * the runtime configuration is unavailable, so callers fail with an explicit
+ * error instead of falling back to a hardcoded origin that the CSP
+ * `connect-src` list would block (Task 07.6.2).
  */
-export function apiUrl(path: string): string {
-  const base = resolvedRuntimeConfig
-    ? resolvedRuntimeConfig.baseUrl.replace(/\/+$/, '')
-    : resolveBaseUrl();
-  return `${base}${API_PREFIX}${path}`;
+async function resolveRequestTarget(): Promise<RequestTarget | null> {
+  if (isPackagedTauri()) {
+    const config = await loadRuntimeConfig();
+    return config
+      ? { origin: stripTrailingSlashes(config.baseUrl), token: config.token }
+      : null;
+  }
+  return { origin: resolveBaseUrl(), token: null };
+}
+
+/**
+ * Perform a request against the versioned API and return the raw `Response`
+ * (no JSON parsing). Uses the same origin resolution and per-run token
+ * propagation as `apiRequest`, so token-gated endpoints such as visual asset
+ * content keep working in packaged builds. Abort errors are rethrown
+ * unchanged; network failures map to a network-level `ApiError`.
+ */
+export async function apiFetch(
+  path: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<Response> {
+  const target = await resolveRequestTarget();
+  if (!target) {
+    throw new ApiError(null, BACKEND_NOT_READY_MESSAGE);
+  }
+  const headers: Record<string, string> = {};
+  if (target.token) {
+    headers['X-ROS-Token'] = target.token;
+  }
+  try {
+    return await fetch(`${target.origin}${API_PREFIX}${path}`, {
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
+      signal: options.signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
+    throw new ApiError(null, 'Не удалось подключиться к серверу. Проверьте, что backend запущен.');
+  }
+}
+
+/**
+ * URL of the backend liveness endpoint (`/health`, outside the versioned API
+ * prefix). Same origin resolution as `apiRequest`, so the sidebar indicator
+ * and the Settings page probe the same backend the API client talks to.
+ * Returns null in packaged builds while the supervisor runtime configuration
+ * is unavailable: the caller then reports "unavailable" instead of probing a
+ * hardcoded origin that the CSP would block (Task 07.6.2).
+ */
+export async function healthUrl(): Promise<string | null> {
+  if (isPackagedTauri()) {
+    const config = await loadRuntimeConfig();
+    return config ? `${stripTrailingSlashes(config.baseUrl)}/health` : null;
+  }
+  return `${resolveBaseUrl()}/health`;
 }
 
 /** Stable Russian messages for the backend status codes used by this API. */
@@ -172,20 +230,22 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   // Packaged desktop builds resolve the backend origin and the per-run API
   // token from the Tauri supervisor; everything else keeps the historical
-  // same-origin/fallback behaviour.
-  const runtime = await loadRuntimeConfig();
-  const baseUrl = runtime ? runtime.baseUrl.replace(/\/+$/, '') : resolveBaseUrl();
+  // same-origin/proxy behaviour.
+  const target = await resolveRequestTarget();
+  if (!target) {
+    throw new ApiError(null, BACKEND_NOT_READY_MESSAGE);
+  }
   const headers: Record<string, string> = {};
   if (json !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  if (runtime) {
-    headers['X-ROS-Token'] = runtime.token;
+  if (target.token) {
+    headers['X-ROS-Token'] = target.token;
   }
 
   let response: Response;
   try {
-    response = await fetch(`${baseUrl}${API_PREFIX}${path}`, {
+    response = await fetch(`${target.origin}${API_PREFIX}${path}`, {
       method,
       headers: Object.keys(headers).length > 0 ? headers : undefined,
       body: json !== undefined ? JSON.stringify(json) : body,

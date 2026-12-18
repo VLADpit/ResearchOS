@@ -1,4 +1,4 @@
-import { ApiError, apiUrl, apiRequest } from './client';
+import { ApiError, apiFetch, apiRequest } from './client';
 import type {
   VisualAssetListResponse,
   VisualEnqueueResponse,
@@ -50,23 +50,17 @@ export function fetchVisualRunAssets(
  * rendered through `blob:` object URLs instead of a cross-origin `<img src>`:
  * this keeps the packaged Tauri WebView working with the minimal CSP
  * (`img-src 'self' data: blob:`) regardless of the backend origin.
+ * `apiFetch` propagates the per-run token, so the endpoint stays usable in
+ * packaged builds where every `/api/` request is token-gated (Task 07.6.2).
  */
 export async function fetchVisualAssetContent(
   documentId: number,
   assetId: number,
   signal?: AbortSignal,
 ): Promise<Blob> {
-  let response: Response;
-  try {
-    response = await fetch(apiUrl(`/documents/${documentId}/visual-assets/${assetId}/content`), {
-      signal,
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      throw error;
-    }
-    throw new ApiError(null, 'Не удалось подключиться к серверу. Проверьте, что backend запущен.');
-  }
+  const response = await apiFetch(`/documents/${documentId}/visual-assets/${assetId}/content`, {
+    signal,
+  });
   if (!response.ok) {
     throw new ApiError(
       response.status,

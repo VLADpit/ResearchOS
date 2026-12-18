@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ErrorMessage } from '../../components/ErrorMessage';
+import { Modal } from '../../components/Modal';
 import { Pagination } from '../../components/Pagination';
 import { Spinner } from '../../components/Spinner';
 import type { VisualRunKind } from '../../api/visuals';
@@ -272,49 +273,32 @@ function VisualAssetZoomModal({
 }) {
   const image = useVisualAssetUrl(documentId, asset.id);
 
-  useEffect(() => {
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [onClose]);
-
   const bboxLabel = asset.bbox
     ? `[${asset.bbox.map((value) => value.toFixed(2)).join(', ')}] pt`
     : 'не определены (метод не хранит размещение)';
 
   return (
-    <div
-      className="visual-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Просмотр изображения"
-      onClick={onClose}
+    <Modal
+      ariaLabel="Просмотр изображения"
+      title={`с. ${asset.page_number} · ${assetTypeLabel(asset)} · ${
+        asset.method === 'embedded_raster'
+          ? 'встроенное изображение'
+          : 'изображённая область'
+      }`}
+      size="lg"
+      onClose={onClose}
     >
-      <div className="visual-modal__content" onClick={(event) => event.stopPropagation()}>
-        <div className="visual-modal__header">
-          <p className="visual-modal__title">
-            с. {asset.page_number} · {assetTypeLabel(asset)} ·{' '}
-            {asset.method === 'embedded_raster'
-              ? 'встроенное изображение'
-              : 'изображённая область'}
-          </p>
-          <button type="button" className="btn btn--secondary" onClick={onClose}>
-            Закрыть
-          </button>
-        </div>
-        {image.url ? (
-          <img
-            className="visual-modal__img"
-            src={image.url}
-            alt={`Страница ${asset.page_number}, изображение ${asset.ordinal + 1}`}
-          />
-        ) : image.error ? (
-          <ErrorMessage error={image.error} onRetry={image.retry} />
-        ) : (
-          <Spinner label="Загрузка изображения…" />
-        )}
+      {image.url ? (
+        <img
+          className="visual-modal__img"
+          src={image.url}
+          alt={`Страница ${asset.page_number}, изображение ${asset.ordinal + 1}`}
+        />
+      ) : image.error ? (
+        <ErrorMessage error={image.error} onRetry={image.retry} />
+      ) : (
+        <Spinner label="Загрузка изображения…" />
+      )}
         <dl className="visual-modal__meta">
           <div>
             <dt>Страница</dt>
@@ -363,7 +347,6 @@ function VisualAssetZoomModal({
             </div>
           ) : null}
         </dl>
-      </div>
-    </div>
+    </Modal>
   );
 }

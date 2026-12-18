@@ -1,15 +1,24 @@
 /// <reference types="vitest/config" />
+import { readFileSync } from 'node:fs';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // Backend base URL for the dev server proxy. The frontend never hardcodes the
 // API origin in production builds: `VITE_API_BASE_URL` overrides it, and in
 // development an empty value falls back to the same-origin `/api` proxy.
+// The version shown in Settings comes from package.json at build time.
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
+  version: string;
+};
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const proxyTarget = env.VITE_PROXY_TARGET ?? 'http://127.0.0.1:8000';
 
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(pkg.version),
+    },
     plugins: [react()],
     server: {
       // Bind explicitly to IPv4 loopback: on some Windows setups `localhost`
@@ -22,6 +31,12 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       proxy: {
         '/api': {
+          target: proxyTarget,
+          changeOrigin: true,
+        },
+        // Backend liveness probe for the sidebar/Settings indicator (Task
+        // 07.6.1). `/health` lives outside the versioned `/api` prefix.
+        '/health': {
           target: proxyTarget,
           changeOrigin: true,
         },
