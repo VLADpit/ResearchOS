@@ -48,3 +48,6 @@ build/
 
 # Local document storage (content-addressed files)
 data/
+
+# PyInstaller backend sidecar built for the Tauri desktop shell
+frontend/src-tauri/sidecar/

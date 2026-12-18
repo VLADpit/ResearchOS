@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -12,6 +12,32 @@ class Settings(BaseSettings):
     app_name: str = "researchos"
     app_env: str = "development"
     debug: bool = False
+    # Network binding (Task 07.5-E1 desktop supervisor). Defaults preserve
+    # the historical development behaviour (0.0.0.0:8000); the desktop
+    # supervisor injects ROS_HOST=127.0.0.1 and an ephemeral ROS_PORT so the
+    # packaged backend never listens on a non-loopback interface.
+    ros_host: str = "0.0.0.0"
+    ros_port: int = Field(default=8000, ge=1, le=65535)
+    # Optional per-run API token (ROS_API_TOKEN). When set, every /api/v1
+    # request must carry a matching X-ROS-Token header; /health endpoints
+    # stay open for readiness probing. SecretStr keeps the value out of
+    # repr()/logs. Unset (default) preserves the historical no-auth behaviour.
+    api_token: Optional[SecretStr] = Field(
+        default=None,
+        validation_alias=AliasChoices("ROS_API_TOKEN", "API_TOKEN"),
+    )
+    # Optional extra CORS origin (e.g. http://tauri.localhost) for packaged
+    # desktop builds. CORS is not an authentication mechanism; it only keeps
+    # browser-based cross-origin callers away. Default: no extra origins.
+    cors_origin: Optional[str] = None
+    # Optional shutdown signal file (ROS_SHUTDOWN_FILE). When set, a watcher
+    # task asks the running uvicorn server to exit gracefully once the file
+    # appears, so the desktop supervisor can trigger a clean shutdown without
+    # a new API endpoint. Unset (default) disables the watcher entirely.
+    shutdown_file: Optional[Path] = Field(
+        default=None,
+        validation_alias=AliasChoices("ROS_SHUTDOWN_FILE", "SHUTDOWN_FILE"),
+    )
     database_url: str = "postgresql+asyncpg://localhost/researchos"
     openalex_api_key: Optional[str] = None
     # Root directory for content-addressed document files (STORAGE_ROOT env).

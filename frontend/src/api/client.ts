@@ -50,12 +50,66 @@ function resolveBaseUrl(): string {
 const API_PREFIX = '/api/v1';
 
 /**
+ * Runtime configuration provided by the Tauri backend supervisor (Task
+ * 07.5-E1): the ephemeral loopback origin of the packaged backend and the
+ * per-run API token that gates /api/v1 requests. Only available in packaged
+ * desktop builds; browser/dev mode keeps the proxy-based behaviour.
+ */
+interface RuntimeConfig {
+  baseUrl: string;
+  token: string;
+}
+
+interface TauriInternals {
+  invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+}
+
+let runtimeConfigPromise: Promise<RuntimeConfig | null> | null = null;
+let resolvedRuntimeConfig: RuntimeConfig | null = null;
+
+function tauriInvoke<T>(cmd: string): Promise<T> {
+  const internals = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals })
+    .__TAURI_INTERNALS__;
+  if (!internals || typeof internals.invoke !== 'function') {
+    return Promise.reject(new Error('Tauri IPC is not available'));
+  }
+  return internals.invoke(cmd) as Promise<T>;
+}
+
+/**
+ * Loads (and caches) the supervisor runtime configuration. Returns null in
+ * browser/dev mode and when the IPC call fails, so the client degrades to
+ * the historical behaviour instead of crashing.
+ */
+function loadRuntimeConfig(): Promise<RuntimeConfig | null> {
+  if (!isTauriRuntime() || import.meta.env.DEV) {
+    return Promise.resolve(null);
+  }
+  if (!runtimeConfigPromise) {
+    runtimeConfigPromise = tauriInvoke<RuntimeConfig>('get_runtime_config').then((config) => {
+      resolvedRuntimeConfig = config;
+      return config;
+    });
+  }
+  return runtimeConfigPromise.catch(() => {
+    // Allow a retry on the next request: the supervisor may still be
+    // starting, or a transient IPC failure may recover.
+    runtimeConfigPromise = null;
+    return null;
+  });
+}
+
+/**
  * Full URL for an API path using the same origin resolution as `apiRequest`.
  * Needed by non-JSON consumers (e.g. visual asset content fetched as a Blob
  * for Tauri-safe `blob:` URLs instead of a cross-origin `<img src>`).
+ * Uses the cached supervisor runtime origin when it is already known.
  */
 export function apiUrl(path: string): string {
-  return `${resolveBaseUrl()}${API_PREFIX}${path}`;
+  const base = resolvedRuntimeConfig
+    ? resolvedRuntimeConfig.baseUrl.replace(/\/+$/, '')
+    : resolveBaseUrl();
+  return `${base}${API_PREFIX}${path}`;
 }
 
 /** Stable Russian messages for the backend status codes used by this API. */
@@ -116,11 +170,24 @@ interface RequestOptions {
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', json, body, signal } = options;
 
+  // Packaged desktop builds resolve the backend origin and the per-run API
+  // token from the Tauri supervisor; everything else keeps the historical
+  // same-origin/fallback behaviour.
+  const runtime = await loadRuntimeConfig();
+  const baseUrl = runtime ? runtime.baseUrl.replace(/\/+$/, '') : resolveBaseUrl();
+  const headers: Record<string, string> = {};
+  if (json !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (runtime) {
+    headers['X-ROS-Token'] = runtime.token;
+  }
+
   let response: Response;
   try {
-    response = await fetch(`${resolveBaseUrl()}${API_PREFIX}${path}`, {
+    response = await fetch(`${baseUrl}${API_PREFIX}${path}`, {
       method,
-      headers: json !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
       body: json !== undefined ? JSON.stringify(json) : body,
       signal,
     });

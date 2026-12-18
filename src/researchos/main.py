@@ -1,11 +1,15 @@
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import APIRouter, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from .api.deps import get_session  # noqa: F401  (ensures deps module is imported)
 from .api.errors import register_exception_handlers
+from .core.auth import TOKEN_HEADER, ApiTokenAuthMiddleware
 from .core.config import get_settings
 from .core.database import async_session_maker, dispose_db, init_db
 from .core.logging import setup_logging
@@ -89,10 +93,33 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         await visual_worker.start()
         app.state.visual_worker = visual_worker
+    # Desktop supervisor graceful-shutdown watcher: when a shutdown signal
+    # file is configured, poll for its appearance and ask the running uvicorn
+    # server (attached to app.state.uvicorn_server by ``main()``) to exit.
+    # This runs the normal lifespan shutdown path (workers drain, engine is
+    # disposed) instead of killing the process. Inert unless configured.
+    shutdown_watcher: asyncio.Task[None] | None = None
+    if settings.shutdown_file is not None:
+        shutdown_path = settings.shutdown_file
+
+        async def watch_shutdown_file() -> None:
+            while True:
+                await asyncio.sleep(0.5)
+                if shutdown_path.exists():
+                    server = getattr(app.state, "uvicorn_server", None)
+                    if server is not None:
+                        server.should_exit = True
+                        return
+
+        shutdown_watcher = asyncio.create_task(watch_shutdown_file())
     try:
         await init_db()
         yield
     finally:
+        if shutdown_watcher is not None:
+            shutdown_watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await shutdown_watcher
         try:
             if worker is not None:
                 # Stop polling and drain active attempts before resources go.
@@ -125,6 +152,21 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(app)
 
+    # Desktop supervisor security gates (Task 07.5-E1), both default-off:
+    # the token middleware protects /api/ with a per-run bearer token, and
+    # an explicit extra CORS origin lets the packaged Tauri WebView reach the
+    # loopback backend. Middleware order: CORS is added last so it is the
+    # outermost layer and can answer preflight requests before auth.
+    if settings.api_token is not None:
+        app.add_middleware(ApiTokenAuthMiddleware, token=settings.api_token)
+    if settings.cors_origin is not None:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=[settings.cors_origin],
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Content-Type", TOKEN_HEADER],
+        )
+
     api_v1 = APIRouter(prefix="/api/v1")
     api_v1.include_router(papers_router, prefix="/papers", tags=["papers"])
     api_v1.include_router(papers_documents_router, prefix="/papers", tags=["documents"])
@@ -144,13 +186,29 @@ def create_app() -> FastAPI:
 def main() -> None:
     """Entry point for the `researchos` console script."""
     settings = get_settings()
-    uvicorn.run(
-        "researchos.main:create_app",
-        factory=True,
-        host="0.0.0.0",
-        port=8000,
-        reload=settings.debug,
+    if settings.debug:
+        # Development mode keeps the historical reload behaviour.
+        uvicorn.run(
+            "researchos.main:create_app",
+            factory=True,
+            host=settings.ros_host,
+            port=settings.ros_port,
+            reload=True,
+        )
+        return
+    # Non-debug mode runs the server in-process so the desktop supervisor can
+    # attach the server handle to app state and trigger graceful shutdown via
+    # the ROS_SHUTDOWN_FILE signal (Task 07.5-E1).
+    app = create_app()
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=settings.ros_host,
+            port=settings.ros_port,
+        )
     )
+    app.state.uvicorn_server = server
+    server.run()
 
 
 if __name__ == "__main__":

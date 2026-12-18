@@ -129,4 +129,24 @@ describe('apiRequest', () => {
       delete windowWithTauri.__TAURI_INTERNALS__;
     }
   });
+
+  it('uses the supervisor runtime origin and token in packaged builds', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse(200, { ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('DEV', false);
+    const windowWithTauri = window as unknown as Record<string, unknown>;
+    windowWithTauri.__TAURI_INTERNALS__ = {
+      invoke: vi.fn(
+        async () => ({ baseUrl: 'http://127.0.0.1:8765', token: 'test-run-token' }),
+      ),
+    };
+    try {
+      await apiRequest('/papers');
+      const [calledUrl, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(calledUrl).toMatch(/^http:\/\/127\.0\.0\.1:8765\/api\/v1\/papers$/);
+      expect((init.headers as Record<string, string>)['X-ROS-Token']).toBe('test-run-token');
+    } finally {
+      delete windowWithTauri.__TAURI_INTERNALS__;
+    }
+  });
 });

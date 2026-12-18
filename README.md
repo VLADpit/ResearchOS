@@ -1076,9 +1076,19 @@ npm run build:desktop   # Windows desktop build (NSIS installer + exe)
 ```
 
 Browser mode (`npm run dev`) does not require Rust or Tauri. Packaged desktop
-builds call the backend directly at `http://127.0.0.1:8000` (no Vite proxy),
-so the backend needs CORS for the `http://tauri.localhost` origin — tracked as
-a separate backend task.
+builds run the backend as a supervised frozen sidecar (Task 07.5-E1): the Tauri
+shell starts `researchos-backend.exe` on `127.0.0.1`, on a port from the fixed
+range 8765–8774, with a per-run API token. The frontend receives the runtime
+origin and token from the shell (`get_runtime_config` command); CORS for the
+`http://tauri.localhost` origin and the token gate are configured by the
+supervisor. Build the backend sidecar first:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_backend_sidecar.ps1
+```
+
+Architecture, lifecycle, security and verification details:
+[`docs/tauri_backend_supervisor.md`](docs/tauri_backend_supervisor.md).
 
 ### Current frontend limitations
 

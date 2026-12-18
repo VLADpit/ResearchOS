@@ -15,6 +15,14 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+# Single-instance lock: prevents two supervisors racing over the same
+# backend, database and storage (Task 07.5-E1).
+tauri-plugin-single-instance = "2"
+# Cryptographically secure per-run API token generation.
+rand = "0.9"
+# Runtime config / lock file serialization (supervisor side only).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [features]
 # This feature is used for production builds; it is enabled by `tauri build`.
