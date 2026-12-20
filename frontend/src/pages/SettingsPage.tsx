@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
+import { TranslationProvidersSettings } from '../features/translation/TranslationProvidersSettings';
 import { useBackendHealth } from '../hooks/useBackendHealth';
 import { getThemeMode, setThemeMode, type ThemeMode } from '../lib/theme';
 
@@ -35,8 +36,8 @@ export function SettingsPage() {
         <div>
           <h1 className="page__title">Настройки</h1>
           <p className="page__subtitle">
-            Внешний вид и сведения о приложении. Настройки хранятся локально на этом
-            компьютере.
+            Внешний вид, провайдеры перевода и сведения о приложении. Внешний вид хранится
+            локально на этом компьютере.
           </p>
         </div>
       </header>
@@ -60,6 +61,8 @@ export function SettingsPage() {
           </select>
         </div>
       </Card>
+
+      <TranslationProvidersSettings />
 
       <Card title="О приложении">
         <div className="settings-row">

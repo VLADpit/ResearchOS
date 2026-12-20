@@ -80,7 +80,7 @@ class TestVisualMigration:
     ) -> None:
         """The session-migrated database is at head and carries the full contract."""
         current = _run_alembic(test_database_url, "current")
-        assert "0010_visual_assets" in current
+        assert "0012_active_provider" in current
         assert "(head)" in current
 
         tables, indexes = await _visual_state(test_database_url)
@@ -150,8 +150,13 @@ class TestVisualMigration:
     async def test_downgrade_drops_and_reupgrade_restores(
         self, test_database_url: str, migrated_test_database: str
     ) -> None:
-        """``downgrade -1`` removes both tables; ``upgrade head`` restores them."""
-        _run_alembic(test_database_url, "downgrade", "-1")
+        """Downgrading below 0010 removes both tables; ``upgrade head`` restores them.
+
+        Migrations 0011 (provider settings) and 0012 (active provider) sit on
+        top of 0010, so a single ``-1`` step no longer reaches the visual
+        tables: the downgrade targets the 0009 revision explicitly.
+        """
+        _run_alembic(test_database_url, "downgrade", "0009_reading_position")
         try:
             tables, indexes = await _visual_state(test_database_url)
             assert not tables & _VISUAL_TABLES
@@ -181,4 +186,4 @@ class TestVisualMigration:
         assert _VISUAL_TABLES <= tables
         assert _VISUAL_INDEXES <= indexes
         current = _run_alembic(test_database_url, "current")
-        assert "0010_visual_assets" in current
+        assert "0012_active_provider" in current

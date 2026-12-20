@@ -12,19 +12,22 @@ candidate and every redirect target — passes through this validator:
 - the resolver is injectable so tests can simulate DNS answers that flip
   between validations (rebinding-style redirects) without real network I/O.
 
-Limitation (documented by design): DNS is validated immediately before the
-request, but the HTTP client resolves names again on connect, so a hostile
-authoritative DNS server could in theory answer differently on the second
-lookup (a rebinding window). The blast radius is bounded by the strict
-scheme/IP policy, the absence of credentials, the 50 MiB size cap and the
-PDF signature check; pinning the resolved IP into the connection would
-require a custom transport and is a candidate hardening follow-up.
+Rebinding hardening: validation and connect are separate DNS lookups, so a
+plain HTTP client that resolves the hostname again on connect could be
+attacked by a hostile authoritative server flipping its answer in between.
+Callers that need that window closed take the outcome of
+:func:`validate_url_safe_detailed` and build their client through
+:mod:`~researchos.documents.openaccess.pinned_transport`, which connects
+straight to the validated IP while TLS/SNI and the Host header stay on the
+original hostname. The PDF downloader still uses a plain client and keeps
+the bounded rebinding window documented as a follow-up hardening candidate.
 """
 
 import asyncio
 import ipaddress
 import socket
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 from .exceptions import UnsafeUrlError
@@ -95,12 +98,44 @@ async def validate_url_safe(url: str, *, resolver: HostResolver | None = None) -
     Raises:
         UnsafeUrlError: on any policy violation.
     """
+    validated = await validate_url_safe_detailed(url, resolver=resolver)
+    return validated.url
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedUrl:
+    """Outcome of :func:`validate_url_safe_detailed`.
+
+    ``addresses`` carries the public IPs proven safe during the *single* DNS
+    resolution that validated the URL (empty for literal-IP hosts). Callers
+    that must close the DNS-rebinding window pin their connection to one of
+    these addresses instead of resolving the hostname again on connect.
+    """
+
+    url: str
+    addresses: tuple[str, ...]
+
+
+async def validate_url_safe_detailed(
+    url: str, *, resolver: HostResolver | None = None
+) -> ValidatedUrl:
+    """Like :func:`validate_url_safe`, but also returns the resolved addresses.
+
+    The DNS lookup happens exactly once here: the returned addresses are the
+    very answers that passed the public-IP policy, so a client built from
+    them (see :mod:`~researchos.documents.openaccess.pinned_transport`) never
+    needs a second, potentially re-bound lookup on connect.
+
+    Raises:
+        UnsafeUrlError: on any policy violation.
+    """
     validate_url_structure(url)
     parts = urlsplit(url)
     hostname = parts.hostname or ""
     try:
         ipaddress.ip_address(hostname)
-        return url  # literal IP already validated by structure check
+        # Literal IP already validated by the structure check; nothing to pin.
+        return ValidatedUrl(url=url, addresses=())
     except ValueError:
         pass
     resolve = resolver if resolver is not None else _resolve_host
@@ -109,7 +144,7 @@ async def validate_url_safe(url: str, *, resolver: HostResolver | None = None) -
         raise UnsafeUrlError("hostname could not be resolved")
     if not all(_ip_is_public(address) for address in addresses):
         raise UnsafeUrlError("hostname resolves to a non-public IP address")
-    return url
+    return ValidatedUrl(url=url, addresses=addresses)
 
 
 def resolve_redirect(base_url: str, location: str) -> str:

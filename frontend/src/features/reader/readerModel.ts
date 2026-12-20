@@ -54,6 +54,78 @@ export function buildToc(document: StructuredDocumentJson): TocEntry[] {
   }));
 }
 
+/** One node of the hierarchical table of contents. */
+export interface TocTreeNode {
+  entry: TocEntry;
+  /**
+   * Nesting depth, 0-based. A skipped heading level (for example 1 -> 3)
+   * collapses into `parentDepth + 1`: the hierarchy never fabricates empty
+   * intermediate levels.
+   */
+  depth: number;
+  children: TocTreeNode[];
+}
+
+/**
+ * Explicit heading levels are trustworthy; anything else (null, 0, negatives,
+ * non-integers, non-numbers) is invalid input that must degrade safely.
+ */
+function explicitLevel(headingLevel: TocEntry['headingLevel']): number | null {
+  return headingLevel !== null && Number.isInteger(headingLevel) && headingLevel >= 1
+    ? headingLevel
+    : null;
+}
+
+/**
+ * Build the hierarchical table of contents (Task 07.7.3) strictly from
+ * `headingLevel`: heading text is never inspected for nesting.
+ *
+ * Guarantees:
+ * - document order is preserved (pre-order of the tree equals the flat list);
+ * - every entry yields exactly one node (no heading is ever lost);
+ * - a missing or invalid level falls back to "one level below the current
+ *   parent" (root when the stack is empty), so malformed data degrades into
+ *   a sensible tree instead of breaking it;
+ * - skipped levels collapse: a child is always `parentDepth + 1`.
+ */
+export function buildTocTree(entries: TocEntry[]): TocTreeNode[] {
+  const roots: TocTreeNode[] = [];
+  // Stack of open nodes by effective level; the top is the current parent.
+  const stack: Array<{ level: number; depth: number; node: TocTreeNode }> = [];
+
+  for (const entry of entries) {
+    const level = explicitLevel(entry.headingLevel);
+    let effectiveLevel: number;
+    let depth: number;
+    if (level === null) {
+      // Missing/invalid level: safe fallback to "one level deeper than the
+      // current parent" (root only when nothing precedes it).
+      const parent = stack.length > 0 ? stack[stack.length - 1] : null;
+      effectiveLevel = parent ? parent.level + 1 : 1;
+      depth = parent ? parent.depth + 1 : 0;
+    } else {
+      // Explicit level: close all levels that are same-or-deeper, then nest
+      // under the remaining parent (depth = parentDepth + 1, so skipped
+      // levels collapse instead of creating phantom ancestors).
+      while (stack.length > 0 && stack[stack.length - 1].level >= level) {
+        stack.pop();
+      }
+      const parent = stack.length > 0 ? stack[stack.length - 1] : null;
+      effectiveLevel = level;
+      depth = parent ? parent.depth + 1 : 0;
+    }
+    const node: TocTreeNode = { entry, depth, children: [] };
+    if (stack.length === 0) {
+      roots.push(node);
+    } else {
+      stack[stack.length - 1].node.children.push(node);
+    }
+    stack.push({ level: effectiveLevel, depth, node });
+  }
+
+  return roots;
+}
+
 /** Display title of one section: heading text, else the classified label. */
 export function sectionTitle(section: StructuredSectionJson): string {
   if (section.heading) return section.heading;

@@ -3,11 +3,14 @@ import {
   POSITION_ANCHOR_OFFSET_PX,
   buildSegmentIndex,
   buildToc,
+  buildTocTree,
   firstParagraphPage,
   positionKey,
   resolvePositionFromScroll,
   sectionTitle,
   segmentKey,
+  type TocEntry,
+  type TocTreeNode,
 } from './readerModel';
 import type {
   StructuredDocumentJson,
@@ -182,5 +185,118 @@ describe('readerModel', () => {
       sectionId: 'sec-a',
       paragraphIndex: 0,
     });
+  });
+});
+
+describe('buildTocTree (Task 07.7.3)', () => {
+  /** Flat entry factory: the hierarchy must derive from the level alone. */
+  function entry(sectionId: string, headingLevel: number | null, position: number): TocEntry {
+    return {
+      sectionId,
+      position,
+      title: sectionId,
+      headingLevel,
+      label: 'Раздел',
+      paragraphCount: 1,
+    };
+  }
+
+  /** Pre-order traversal: for the TOC this is exactly the document order. */
+  function flatten(nodes: TocTreeNode[]): TocTreeNode[] {
+    return nodes.flatMap((node) => [node, ...flatten(node.children)]);
+  }
+
+  it('nests subsections strictly by headingLevel', () => {
+    const tree = buildTocTree([
+      entry('a', 1, 0),
+      entry('b', 2, 1),
+      entry('c', 2, 2),
+      entry('d', 1, 3),
+    ]);
+    expect(tree).toHaveLength(2);
+    expect(tree[0].entry.sectionId).toBe('a');
+    expect(tree[0].children.map((child) => child.entry.sectionId)).toEqual(['b', 'c']);
+    expect(tree[1].entry.sectionId).toBe('d');
+    expect(tree[1].children).toHaveLength(0);
+    expect(tree[0].children[0].depth).toBe(1);
+  });
+
+  it('preserves the original order and never loses a heading', () => {
+    const entries = [1, 2, 1, 3, null, 2].map((level, index) =>
+      entry(`s-${index}`, level, index),
+    );
+    const flat = flatten(buildTocTree(entries));
+    expect(flat.map((node) => node.entry.sectionId)).toEqual(entries.map((item) => item.sectionId));
+    expect(flat).toHaveLength(entries.length);
+  });
+
+  it('collapses skipped heading levels instead of inventing phantom ancestors', () => {
+    const tree = buildTocTree([
+      entry('a', 1, 0),
+      entry('b', 3, 1), // level 2 is missing: b nests directly under a
+      entry('c', 4, 2),
+      entry('d', 1, 3),
+    ]);
+    expect(tree).toHaveLength(2);
+    expect(tree[0].children.map((child) => child.entry.sectionId)).toEqual(['b']);
+    expect(tree[0].children[0].depth).toBe(1);
+    expect(tree[0].children[0].children[0].entry.sectionId).toBe('c');
+    expect(tree[0].children[0].children[0].depth).toBe(2);
+    expect(tree[1].entry.sectionId).toBe('d');
+  });
+
+  it('treats a missing level as "one level below the current parent"', () => {
+    const tree = buildTocTree([
+      entry('a', 1, 0),
+      entry('b', null, 1), // no explicit level: nests under a
+      entry('c', 1, 2),
+    ]);
+    expect(tree).toHaveLength(2);
+    expect(tree[0].children.map((child) => child.entry.sectionId)).toEqual(['b']);
+    expect(tree[0].children[0].depth).toBe(1);
+    expect(tree[1].children).toHaveLength(0);
+  });
+
+  it('starts at a root when the first heading lacks a level', () => {
+    const tree = buildTocTree([entry('a', null, 0), entry('b', 2, 1)]);
+    expect(tree).toHaveLength(1);
+    expect(tree[0].depth).toBe(0);
+    // "b" at level 2 is deeper than the fallback root level (1): it nests.
+    expect(tree[0].children.map((child) => child.entry.sectionId)).toEqual(['b']);
+  });
+
+  it('degrades invalid level values (0, negative, non-integer) to the fallback', () => {
+    const tree = buildTocTree([
+      entry('a', 1, 0),
+      entry('b', 0, 1), // invalid: nests under a
+      entry('c', -2, 2), // invalid: nests deeper under the current parent
+      entry('d', 1.5, 3), // invalid: nests deeper as well
+      entry('e', 1, 4),
+    ]);
+    expect(tree).toHaveLength(2);
+    expect(tree[0].children.map((child) => child.entry.sectionId)).toEqual(['b']);
+    expect(tree[0].children[0].children[0].entry.sectionId).toBe('c');
+    expect(tree[0].children[0].children[0].children[0].entry.sectionId).toBe('d');
+    expect(tree[1].entry.sectionId).toBe('e');
+  });
+
+  it('roots a document that starts at a deeper explicit level', () => {
+    const tree = buildTocTree([entry('a', 2, 0), entry('b', 3, 1), entry('c', 1, 2)]);
+    expect(tree).toHaveLength(2);
+    expect(tree[0].depth).toBe(0);
+    expect(tree[0].children.map((child) => child.entry.sectionId)).toEqual(['b']);
+    expect(tree[1].entry.sectionId).toBe('c');
+  });
+
+  it('keeps consecutive unlevelled headings nested without crashing', () => {
+    const tree = buildTocTree([entry('a', 1, 0), entry('b', null, 1), entry('c', null, 2)]);
+    expect(tree).toHaveLength(1);
+    expect(tree[0].children.map((child) => child.entry.sectionId)).toEqual(['b']);
+    expect(tree[0].children[0].children.map((child) => child.entry.sectionId)).toEqual(['c']);
+    expect(tree[0].children[0].children[0].depth).toBe(2);
+  });
+
+  it('returns an empty tree for an empty section list', () => {
+    expect(buildTocTree([])).toEqual([]);
   });
 });

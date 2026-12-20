@@ -454,6 +454,82 @@ export interface VisualAssetListResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Translation provider settings
+// (mirrors `researchos.documents.translation.settings_schemas`)
+// ---------------------------------------------------------------------------
+
+/** Fixed registry vocabulary of translation providers (backend `KNOWN_PROVIDER_NAMES`). */
+export type TranslationProviderName = 'openai_compatible' | 'local_llama';
+
+/** Pinned checkpoint of the local Llama.cpp provider (backend `LOCAL_MODEL_NAME`). */
+export const LOCAL_LLAMA_MODEL_NAME = 'qwen3-1.7b-q8_0';
+
+/**
+ * One provider's settings as returned by the API: non-secret runtime
+ * material only, plus the `api_key_set` flag. The stored key is never
+ * returned — an empty key field in the UI must never be pre-filled.
+ */
+export interface ProviderSettingsView {
+  provider_name: string;
+  provider_version: string;
+  configured: boolean;
+  is_active: boolean;
+  base_url: string | null;
+  default_model_name: string | null;
+  timeout_seconds: number | null;
+  api_key_set: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+/** Response envelope of `GET /documents/translation/providers`. */
+export interface ProviderSettingsListResponse {
+  active_provider: string | null;
+  providers: ProviderSettingsView[];
+}
+
+/**
+ * PUT body creating or fully replacing one provider's settings. An omitted
+ * or empty `api_key` preserves the previously stored key; `timeout_seconds`
+ * is bounded to `(0, 3600]`. `local_llama` rejects `base_url`/`api_key` and
+ * pins its model, so neither field is ever sent for it.
+ */
+export interface ProviderSettingsUpsertRequest {
+  base_url?: string;
+  default_model_name?: string;
+  timeout_seconds?: number;
+  api_key?: string;
+}
+
+/** Stable outcome codes of `POST .../test-connection` (backend `TestConnectionResult`). */
+export type TestConnectionResult =
+  | 'success'
+  | 'unauthorized'
+  | 'unreachable'
+  | 'timeout'
+  | 'unexpected_status'
+  | 'disabled';
+
+/**
+ * Optional body of the test-connection probe: a candidate configuration
+ * probed **without saving**; an omitted `api_key` falls back to the stored
+ * key server-side.
+ */
+export interface TestConnectionRequest {
+  base_url?: string;
+  timeout_seconds?: number;
+  api_key?: string;
+}
+
+/** Outcome of one connectivity probe; never carries raw provider bodies. */
+export interface TestConnectionResponse {
+  provider_name: string;
+  ok: boolean;
+  result: TestConnectionResult;
+  message: string;
+}
+
+// ---------------------------------------------------------------------------
 // Generic error envelope (FastAPI `detail`)
 // ---------------------------------------------------------------------------
 

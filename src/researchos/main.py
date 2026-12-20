@@ -20,8 +20,12 @@ from .documents.router import documents_router, papers_documents_router
 from .documents.storage import LocalStorageAdapter
 from .documents.structuring import HeuristicSegmenter
 from .documents.translation import TranslationWorker
-from .documents.translation.providers import resolve_provider
+from .documents.translation.providers import (
+    resolve_provider,
+    shutdown_local_translation_server,
+)
 from .documents.translation.router import translation_router
+from .documents.translation.settings_router import translation_settings_router
 from .documents.visuals.router import visual_router
 from .documents.visuals.worker import VisualExtractionWorker
 from .health.router import router as health_router
@@ -136,7 +140,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     try:
                         await provider.aclose()
                     finally:
-                        await dispose_db()
+                        try:
+                            # Stop the local model server this process spawned
+                            # (no-op when it was never started).
+                            await shutdown_local_translation_server()
+                        finally:
+                            await dispose_db()
 
 
 def create_app() -> FastAPI:
@@ -177,6 +186,9 @@ def create_app() -> FastAPI:
     api_v1.include_router(openaccess_router, prefix="/papers", tags=["open-access"])
     api_v1.include_router(documents_router, prefix="/documents", tags=["documents"])
     api_v1.include_router(translation_router, prefix="/documents", tags=["translation"])
+    api_v1.include_router(
+        translation_settings_router, prefix="/documents", tags=["translation-settings"]
+    )
     api_v1.include_router(visual_router, prefix="/documents", tags=["visual-assets"])
     app.include_router(api_v1)
 

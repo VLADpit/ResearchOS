@@ -164,6 +164,110 @@ class ProviderMissingContentError(ProviderResponseError):
 
 
 # ---------------------------------------------------------------------------
+# Persisted provider settings secret errors (Task T4.1)
+# ---------------------------------------------------------------------------
+#
+# Raised while encrypting/decrypting the API key of persisted provider
+# settings. Messages never embed key material, ciphertext or master-key
+# provenance details (AGENTS.md §8).
+
+
+class ProviderSettingsSecretError(TranslationError):
+    """Base class of persisted-provider-settings secret handling failures."""
+
+
+class MasterKeyUnavailableError(ProviderSettingsSecretError):
+    """No usable settings master key could be resolved.
+
+    Raised when neither the environment variable nor the platform-protected
+    (DPAPI on Windows) master-key store yields a key, or when reading/
+    decrypting the protected store fails. Non-recoverable at runtime: the
+    operator must provision a master key.
+    """
+
+
+class InvalidMasterKeyError(ProviderSettingsSecretError):
+    """A resolved master key is not a valid Fernet key.
+
+    Raised for malformed key material so a wrong key fails loudly at cipher
+    construction instead of silently producing undecryptable ciphertext.
+    """
+
+
+class SecretDecryptError(ProviderSettingsSecretError):
+    """A persisted ciphertext could not be decrypted.
+
+    Raised for a wrong master key, a corrupted or tampered token. The
+    underlying ``InvalidToken`` exception stays attached as context.
+    """
+
+
+class MasterKeyAlreadyExistsError(ProviderSettingsSecretError):
+    """Master-key initialization was refused because a key file exists.
+
+    Initialization is create-only: an existing (possibly corrupt) key file is
+    never silently replaced, so a failed start can never destroy access to
+    previously stored secrets. Delete or rotate the file explicitly to
+    re-initialize.
+    """
+
+
+# ---------------------------------------------------------------------------
+# Provider settings API workflow errors (Task T4.2-A)
+# ---------------------------------------------------------------------------
+#
+# Raised by ``ProviderSettingsService`` only. Messages never embed API keys,
+# ciphertext, master-key provenance or raw endpoint URLs that may carry
+# credentials (AGENTS.md §8): offending providers are identified by their
+# stable registry name, never by secret material.
+
+
+class ProviderSettingsServiceError(TranslationError):
+    """Base class of ``ProviderSettingsService`` workflow failures."""
+
+
+class ProviderSettingsNotFoundError(ProviderSettingsServiceError):
+    """The requested provider name is unknown or has no stored settings row.
+
+    An unknown provider name and a missing settings row are reported
+    identically so the caller cannot enumerate anything beyond the fixed
+    registry vocabulary.
+    """
+
+
+class ActiveProviderSettingsProtectedError(ProviderSettingsServiceError):
+    """Deletion of the currently active provider's settings was refused.
+
+    The active provider is the persisted ``is_active`` choice (Task T4.2-B)
+    and must keep its runtime configuration; switching providers is an
+    explicit reconfiguration (activate another provider), never an accidental
+    delete.
+    """
+
+
+class ProviderSettingsInUseError(ProviderSettingsServiceError):
+    """Deletion was refused because non-terminal translation runs need it.
+
+    Queued (``pending``) or running (``processing``) ``translation_runs`` rows
+    resolve their runtime material from the provider's settings row at claim
+    time, so deleting the row while such runs exist would strand them with a
+    terminal configuration failure. Switching providers does not help: the
+    runs keep their frozen ``provider_name`` until they reach a terminal state.
+    """
+
+
+class InvalidProviderSettingsInputError(ProviderSettingsServiceError, ValueError):
+    """A settings payload violates a domain rule.
+
+    Covers per-provider field requirements (``openai_compatible`` needs a
+    base URL and a model; ``local_llama`` rejects user-supplied endpoints and
+    keys and pins its model), URL shape rules beyond the SSRF policy and
+    missing runtime material for a test-connection probe. URL safety policy
+    violations raise ``UnsafeUrlError`` instead and are mapped separately.
+    """
+
+
+# ---------------------------------------------------------------------------
 # Service workflow errors (Task 06.5, design contract §9, §11.2)
 # ---------------------------------------------------------------------------
 #

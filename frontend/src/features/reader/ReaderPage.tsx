@@ -28,6 +28,7 @@ import {
   READER_MODE_LABELS,
   buildSegmentIndex,
   buildToc,
+  buildTocTree,
   firstParagraphPage,
   positionKey,
   resolvePositionFromScroll,
@@ -35,7 +36,7 @@ import {
   segmentKey,
   type ReaderMode,
   type ReadingPositionTarget,
-  type TocEntry,
+  type TocTreeNode,
 } from './readerModel';
 import { VisualAssetsPanel } from './VisualAssetsPanel';
 
@@ -79,8 +80,12 @@ export function ReaderPage() {
   const newestRun = runs.data?.items[0] ?? null;
   const runActive =
     newestRun !== null && (newestRun.status === 'pending' || newestRun.status === 'processing');
-  const completedRunId = newestRun?.status === 'completed' ? newestRun.id : null;
-  const segments = useAllTranslationSegments(documentId ?? -1, completedRunId);
+  // Task 07.7.2: the segment source is the newest run that can actually
+  // supply segments. Segments stream in while the run is still pending or
+  // processing, and a fresh failed run never hides segments of an earlier
+  // completed run. A failed run without any usable run means "no translation".
+  const segmentRun = runs.data?.items.find((run) => run.status !== 'failed') ?? null;
+  const segments = useAllTranslationSegments(documentId ?? -1, segmentRun);
   const enqueue = useEnqueueTranslation(documentId ?? -1, artifactId ?? -1);
 
   const [mode, setMode] = useState<ReaderMode>('original');
@@ -105,6 +110,8 @@ export function ReaderPage() {
   );
   const segmentIndex = useMemo(() => buildSegmentIndex(segments.data ?? []), [segments.data]);
   const toc = useMemo(() => (parsed ? buildToc(parsed) : []), [parsed]);
+  // Task 07.7.3: the sidebar renders the tree nested strictly by headingLevel.
+  const tocTree = useMemo(() => buildTocTree(toc), [toc]);
 
   // The save context follows the loaded document/artifact data.
   contextRef.current =
@@ -353,9 +360,10 @@ export function ReaderPage() {
           mode={mode}
           onModeChange={setMode}
           scrollRef={scrollRef}
-          toc={toc}
+          tocTree={tocTree}
           segmentIndex={segmentIndex}
-          segmentsPending={completedRunId !== null && segments.isPending}
+          segmentRun={segmentRun}
+          segmentsPending={segmentRun !== null && segments.isPending}
           segmentsError={segments.isError ? segments.error : null}
           onSegmentsRetry={() => void segments.refetch()}
           activeRun={runActive ? newestRun : null}
@@ -380,8 +388,10 @@ interface ReaderContentProps {
   mode: ReaderMode;
   onModeChange: (mode: ReaderMode) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
-  toc: TocEntry[];
+  tocTree: TocTreeNode[];
   segmentIndex: Map<string, TranslatedSegment>;
+  /** Newest run that can supply segments (active, completed or null). */
+  segmentRun: TranslationRun | null;
   segmentsPending: boolean;
   segmentsError: Error | null;
   onSegmentsRetry: () => void;
@@ -410,8 +420,9 @@ function ReaderContent({
   mode,
   onModeChange,
   scrollRef,
-  toc,
+  tocTree,
   segmentIndex,
+  segmentRun,
   segmentsPending,
   segmentsError,
   onSegmentsRetry,
@@ -422,8 +433,6 @@ function ReaderContent({
   saveStatus,
   staleNotice,
 }: ReaderContentProps) {
-  const hasTranslation = newestRun?.status === 'completed';
-  const translationActive = activeRun !== null;
   const translationFailed = newestRun?.status === 'failed';
 
   const scrollToSection = (position: number) => {
@@ -440,19 +449,8 @@ function ReaderContent({
     <div className="reader-layout">
       <aside className="reader-toc" aria-label="Содержание">
         <h3 className="reader-toc__title">Содержание</h3>
-        <ol className="reader-toc__list">
-          {toc.map((entry) => (
-            <li key={entry.sectionId}>
-              <button
-                type="button"
-                className="reader-toc__link"
-                onClick={() => scrollToSection(entry.position)}
-                title={entry.label}
-              >
-                {entry.title}
-              </button>
-            </li>
-          ))}
+        <ol className="reader-toc__list" role="list">
+          <TocItems nodes={tocTree} onSelect={scrollToSection} />
         </ol>
         <p className="reader-toc__meta">
           {parsed.page_count} стр. · {parsed.structurer_name} v{parsed.structurer_version}
@@ -476,9 +474,7 @@ function ReaderContent({
             ))}
           </div>
           <TranslationControls
-            hasTranslation={hasTranslation}
-            translationActive={translationActive}
-            translationFailed={translationFailed}
+            segmentRun={segmentRun}
             activeRun={activeRun}
             newestRun={newestRun}
             enqueue={enqueue}
@@ -495,6 +491,16 @@ function ReaderContent({
         {segmentsPending ? <p className="reader-note">Загрузка переведённых сегментов…</p> : null}
         {segmentsError ? (
           <ErrorMessage error={segmentsError} onRetry={onSegmentsRetry} />
+        ) : null}
+
+        {/* Task 07.7.2: translation/parallel modes without any usable run
+            must say so honestly instead of rendering empty placeholders. */}
+        {mode !== 'original' && segmentRun === null ? (
+          <p className="reader-note" role="status">
+            {translationFailed
+              ? 'Перевод недоступен: запуск перевода завершился с ошибкой.'
+              : 'Перевод ещё не выполнялся — запустите его кнопкой «Перевести».'}
+          </p>
         ) : null}
 
         {/* Task 07.4-V7: visual assets are independent of the reading mode. */}
@@ -514,12 +520,51 @@ function ReaderContent({
               position={position}
               mode={mode}
               segmentIndex={segmentIndex}
-              hasTranslation={hasTranslation}
+              segmentRun={segmentRun}
             />
           ))}
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Recursive table-of-contents items (Task 07.7.3): nested `<ol>` levels mirror
+ * the `headingLevel` hierarchy, keyboard navigation works natively (buttons are
+ * focusable, Enter/Space activate) and the scroll target is unchanged.
+ * Depth classes are capped so deep artifacts cannot overflow the sidebar.
+ */
+function TocItems({
+  nodes,
+  onSelect,
+}: {
+  nodes: TocTreeNode[];
+  onSelect: (position: number) => void;
+}) {
+  return (
+    <>
+      {nodes.map((node) => (
+        <li
+          key={node.entry.sectionId}
+          className={`reader-toc__item reader-toc__item--depth-${Math.min(node.depth, 3)}`}
+        >
+          <button
+            type="button"
+            className="reader-toc__link"
+            onClick={() => onSelect(node.entry.position)}
+            title={node.entry.label}
+          >
+            {node.entry.title}
+          </button>
+          {node.children.length > 0 ? (
+            <ol className="reader-toc__list reader-toc__list--nested" role="list">
+              <TocItems nodes={node.children} onSelect={onSelect} />
+            </ol>
+          ) : null}
+        </li>
+      ))}
+    </>
   );
 }
 
@@ -551,38 +596,50 @@ function PositionSaveIndicator({ status }: { status: PositionSaveStatus }) {
   );
 }
 
-/** Translate button + progress/error states of the optional translation. */
+/**
+ * Translate button + honest state reporting of the optional translation
+ * (Task 07.7.2). A queued run never shows a fake "0/N" progress counter:
+ * the fraction renders only for a confirmed `processing` status.
+ */
 function TranslationControls({
-  hasTranslation,
-  translationActive,
-  translationFailed,
+  segmentRun,
   activeRun,
   newestRun,
   enqueue,
 }: {
-  hasTranslation: boolean;
-  translationActive: boolean;
-  translationFailed: boolean;
+  segmentRun: TranslationRun | null;
   activeRun: TranslationRun | null;
   newestRun: TranslationRun | null;
   enqueue: ReaderContentProps['enqueue'];
 }) {
-  if (translationActive && activeRun) {
+  if (activeRun) {
     return (
       <p className="reader-note" role="status">
-        Перевод выполняется: сегменты {activeRun.translated_count}/{activeRun.segment_count} ·{' '}
-        {activeRun.model_name}
+        {activeRun.status === 'processing'
+          ? `Перевод выполняется: сегменты ${activeRun.translated_count}/${activeRun.segment_count} · ${activeRun.model_name}`
+          : 'Перевод в очереди: обработка ещё не началась.'}
       </p>
     );
   }
-  if (hasTranslation) {
+  if (segmentRun?.status === 'completed') {
+    const newerRunFailed =
+      newestRun !== null && newestRun.status === 'failed' && newestRun.id !== segmentRun.id;
     return (
       <p className="reader-note">
-        Перевод готов ({newestRun?.translated_count}/{newestRun?.segment_count} сегментов,{' '}
-        {newestRun?.model_name})
+        Перевод готов ({segmentRun.translated_count}/{segmentRun.segment_count} сегментов,{' '}
+        {segmentRun.model_name})
+        {newerRunFailed ? (
+          <span className="reader-note reader-note--error">
+            {' '}
+            · Последний запуск завершился с ошибкой
+            {newestRun.error_code ? ` (код: ${newestRun.error_code})` : ''}: показаны сегменты
+            предыдущего успешного запуска.
+          </span>
+        ) : null}
       </p>
     );
   }
+  const translationFailed = newestRun?.status === 'failed';
   return (
     <div className="reader-translate">
       {translationFailed ? (
@@ -609,21 +666,45 @@ function TranslationControls({
   );
 }
 
-/** One rendered section: heading, provenance-aware paragraphs, EN/RU modes. */
+/**
+ * Honest placeholder of one untranslated paragraph (Task 07.7.2): while the
+ * run is still active the segment is "waiting for translation"; once the run
+ * is terminal the missing segment is reported as absent.
+ */
+function TranslationPlaceholder({ active }: { active: boolean }) {
+  return active ? (
+    <span className="reader-paragraph__pending" role="status">
+      Ожидает перевода…
+    </span>
+  ) : (
+    <span className="reader-paragraph__missing">Перевод сегмента отсутствует</span>
+  );
+}
+
+/**
+ * One rendered section: heading, provenance-aware paragraphs and strict mode
+ * semantics (Task 07.7.2):
+ * - `original`: only the source text;
+ * - `translation`: only the translation, the original never duplicates it;
+ * - `parallel`: source and translation paired in one block, order preserved.
+ * Segments match strictly by (section_id, kind, paragraph_index) coordinates.
+ */
 function ReaderSection({
   section,
   position,
   mode,
   segmentIndex,
-  hasTranslation,
+  segmentRun,
 }: {
   section: StructuredSectionJson;
   position: number;
   mode: ReaderMode;
   segmentIndex: Map<string, TranslatedSegment>;
-  hasTranslation: boolean;
+  segmentRun: TranslationRun | null;
 }) {
   const HeadingTag = section.heading_level && section.heading_level <= 2 ? 'h2' : 'h3';
+  // A pending placeholder is honest only while a run is actually active.
+  const translationActive = segmentRun !== null && segmentRun.status !== 'completed';
   return (
     <section
       className="reader-section"
@@ -641,7 +722,8 @@ function ReaderSection({
       ) : (
         section.paragraphs.map((paragraph) => {
           const key = segmentKey(section.section_id, 'paragraph', paragraph.index);
-          const segment = hasTranslation ? segmentIndex.get(key) : undefined;
+          const segment = segmentIndex.get(key);
+          const translation = segment ? segment.translated_text : null;
           const page = firstParagraphPage(section, paragraph.index);
           return (
             <div
@@ -649,20 +731,24 @@ function ReaderSection({
               className="reader-paragraph"
               data-paragraph-index={paragraph.index}
             >
-              <p className="reader-paragraph__text">{paragraph.text}</p>
-              {mode !== 'original' ? (
-                <p
-                  className={`reader-paragraph__translation${
-                    mode === 'parallel' ? ' reader-paragraph__translation--parallel' : ''
-                  }`}
-                >
-                  {segment ? (
-                    segment.translated_text
+              {mode === 'parallel' ? (
+                <div className="reader-paragraph__pair reader-paragraph__pair--parallel">
+                  <p className="reader-paragraph__text">{paragraph.text}</p>
+                  {translation !== null ? (
+                    <p className="reader-paragraph__translation">{translation}</p>
                   ) : (
-                    <span className="reader-paragraph__missing">Перевод отсутствует</span>
+                    <TranslationPlaceholder active={translationActive} />
                   )}
-                </p>
-              ) : null}
+                </div>
+              ) : mode === 'translation' ? (
+                translation !== null ? (
+                  <p className="reader-paragraph__text">{translation}</p>
+                ) : (
+                  <TranslationPlaceholder active={translationActive} />
+                )
+              ) : (
+                <p className="reader-paragraph__text">{paragraph.text}</p>
+              )}
               {page !== null ? (
                 <span className="reader-paragraph__provenance" title={`страница ${page}`}>
                   с. {page}

@@ -1067,6 +1067,22 @@ h4 {
   gap: var(--space-1);
 }
 
+/* Task 07.7.3: nested TOC levels mirror the headingLevel hierarchy. */
+.reader-toc__list--nested {
+  margin-top: var(--space-1);
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.reader-toc__item--depth-0 > .reader-toc__link {
+  font-weight: 600;
+}
+
+.reader-toc__item--depth-2 > .reader-toc__link,
+.reader-toc__item--depth-3 > .reader-toc__link {
+  color: var(--text-secondary);
+}
+
 .reader-toc__link {
   background: none;
   border: none;
@@ -1347,7 +1363,7 @@ h4 {
     max-height: none;
   }
 
-  .reader-paragraph__translation--parallel {
+  .reader-paragraph__pair--parallel {
     grid-template-columns: 1fr;
   }
 }
@@ -1388,16 +1404,28 @@ h4 {
   padding-left: var(--space-3);
 }
 
-.reader-paragraph__translation--parallel {
+.reader-paragraph__pair--parallel {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--space-3);
   line-height: var(--leading-parallel);
-  border-left: none;
-  padding-left: 0;
+}
+
+/* Both halves of a parallel pair stay flush inside the grid cell. */
+.reader-paragraph__pair--parallel .reader-paragraph__text,
+.reader-paragraph__pair--parallel .reader-paragraph__translation {
+  margin: 0;
 }
 
 .reader-paragraph__missing {
+  font-size: var(--text-sm);
+  font-family: var(--font-ui);
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+/* Pending placeholder of a not-yet-translated segment (Task 07.7.2). */
+.reader-paragraph__pending {
   font-size: var(--text-sm);
   font-family: var(--font-ui);
   color: var(--text-secondary);

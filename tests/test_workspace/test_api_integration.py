@@ -213,9 +213,10 @@ def test_migration_can_downgrade_and_upgrade_head(
     finally:
         _alembic(migrated_test_database, "upgrade", "head")
     current = _alembic_output(migrated_test_database, "current")
-    # Head includes the visual-extraction revision added in Task 07.4-V1
-    # (0010 sits on top of the 0009 reading-position revision).
-    assert "0010_visual_assets" in current.splitlines()[0]
+    # Head includes the 0012 active-provider revision added in Task T4.2-B on
+    # top of the 0011 provider-settings, 0010 visual-extraction and 0009
+    # reading-position revisions.
+    assert "0012_active_provider" in current.splitlines()[0]
 
 
 def _alembic_output(database_url: str, *args: str) -> str:

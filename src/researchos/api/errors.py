@@ -40,10 +40,15 @@ from researchos.documents.structuring.exceptions import (
     StructuringRunError,
 )
 from researchos.documents.translation.exceptions import (
+    ActiveProviderSettingsProtectedError,
     InvalidGlossaryError,
+    InvalidProviderSettingsInputError,
     InvalidSourceArtifactError,
     InvalidTranslationRequestError,
     ProviderConfigurationError,
+    ProviderSettingsInUseError,
+    ProviderSettingsNotFoundError,
+    ProviderSettingsSecretError,
     SourceArtifactNotFoundError,
     TranslationRunNotFoundError,
 )
@@ -91,6 +96,16 @@ _INVALID_TRANSLATION_REQUEST_DETAIL = "Invalid translation request."
 _TRANSLATION_PROVIDER_UNAVAILABLE_DETAIL = (
     "Translation provider is not configured or currently unavailable."
 )
+_PROVIDER_SETTINGS_NOT_FOUND_DETAIL = "Translation provider settings not found."
+_ACTIVE_PROVIDER_SETTINGS_DETAIL = (
+    "The settings of the currently active translation provider cannot be deleted."
+)
+_PROVIDER_SETTINGS_IN_USE_DETAIL = (
+    "Translation provider settings cannot be deleted while pending or "
+    "processing translation runs reference the provider."
+)
+_INVALID_PROVIDER_SETTINGS_DETAIL = "Invalid translation provider settings."
+_PROVIDER_SETTINGS_SECRET_DETAIL = "Translation provider secret store is unavailable."
 _OA_URL_NOT_ALLOWED_DETAIL = (
     "The requested URL is not a discovered Open Access location of this paper."
 )
@@ -388,6 +403,84 @@ async def handle_translation_provider_configuration_error(
     )
 
 
+async def handle_provider_settings_not_found_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`ProviderSettingsNotFoundError` to HTTP 404 (Task T4.2-A).
+
+    Unknown provider names and missing settings rows are reported identically
+    so the API cannot be used to enumerate beyond the fixed registry.
+    """
+    _log_domain_error("Provider settings not found error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": _PROVIDER_SETTINGS_NOT_FOUND_DETAIL},
+    )
+
+
+async def handle_active_provider_settings_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`ActiveProviderSettingsProtectedError` to HTTP 409."""
+    _log_domain_error("Active provider settings protection error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": _ACTIVE_PROVIDER_SETTINGS_DETAIL},
+    )
+
+
+async def handle_provider_settings_in_use_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`ProviderSettingsInUseError` to HTTP 409 (Task T4.2-B audit).
+
+    Deleting a provider whose settings queued/running ``translation_runs``
+    still resolve from is a conflict with live work, never a client input
+    problem; the fixed safe message carries no run ids or endpoints.
+    """
+    _log_domain_error("Provider settings in-use error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": _PROVIDER_SETTINGS_IN_USE_DETAIL},
+    )
+
+
+async def handle_invalid_provider_settings_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`InvalidProviderSettingsInputError` to HTTP 422.
+
+    The message stays generic: settings payloads may carry endpoint URLs that
+    could embed credentials, so the concrete reason is logged server-side.
+    """
+    _log_domain_error("Invalid provider settings error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": _INVALID_PROVIDER_SETTINGS_DETAIL},
+    )
+
+
+async def handle_provider_settings_secret_error(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    """Map :class:`ProviderSettingsSecretError` to HTTP 503.
+
+    An unavailable/invalid master key or an undecryptable token is an
+    infrastructure problem; the original exception never carries key material
+    and is logged server-side instead of being exposed (AGENTS.md §8).
+    """
+    _log_domain_error("Provider settings secret error", exc)
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": _PROVIDER_SETTINGS_SECRET_DETAIL},
+    )
+
+
 def handle_oa_url_not_allowed_error(
     request: Request,
     exc: Exception,
@@ -574,6 +667,17 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(
         ProviderConfigurationError, handle_translation_provider_configuration_error
     )
+    app.add_exception_handler(
+        ProviderSettingsNotFoundError, handle_provider_settings_not_found_error
+    )
+    app.add_exception_handler(
+        ActiveProviderSettingsProtectedError, handle_active_provider_settings_error
+    )
+    app.add_exception_handler(ProviderSettingsInUseError, handle_provider_settings_in_use_error)
+    app.add_exception_handler(
+        InvalidProviderSettingsInputError, handle_invalid_provider_settings_error
+    )
+    app.add_exception_handler(ProviderSettingsSecretError, handle_provider_settings_secret_error)
     app.add_exception_handler(OAUrlNotAllowedError, handle_oa_url_not_allowed_error)
     app.add_exception_handler(UnsafeUrlError, handle_oa_unsafe_url_error)
     app.add_exception_handler(OADownloadError, handle_oa_download_error)

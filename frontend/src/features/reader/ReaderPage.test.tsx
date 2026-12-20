@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
 import { ReaderPage } from './ReaderPage';
@@ -11,6 +11,7 @@ import type {
   TranslatedSegmentListResponse,
   TranslationRun,
   TranslationRunListResponse,
+  TranslationRunStatus,
 } from '../../types/api';
 
 const COMPLETED_DOCUMENT: DocumentRecord = {
@@ -531,5 +532,473 @@ describe('ReaderPage — translation actions', () => {
     expect(await screen.findByText(/Не удалось сохранить позицию/)).toBeInTheDocument();
     // The local scroll position survives the failed save.
     expect(scrollRegion.scrollTop).toBe(120);
+  });
+});
+describe('ReaderPage — reading modes and translation states (Task 07.7.2)', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    sessionStorage.clear();
+  });
+
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  /** The intro-paragraph segment from the shared fixture. */
+  function introSegment(): TranslatedSegment {
+    return segmentPage().items[0];
+  }
+
+  /** Both paragraphs translated; total matches the two fixture paragraphs. */
+  function bothSegments(): TranslatedSegmentListResponse {
+    return {
+      items: [
+        introSegment(),
+        {
+          ...introSegment(),
+          id: 52,
+          section_position: 1,
+          section_id: 'sec-methods',
+          translated_text: 'Мы измеряем вещи.',
+        },
+      ],
+      total: 2,
+      page: 1,
+      per_page: 100,
+    };
+  }
+
+  function runWith(
+    status: TranslationRunStatus,
+    overrides: Partial<TranslationRun> = {},
+  ): TranslationRun {
+    return { ...completedRun(), status, segment_count: 2, translated_count: 1, ...overrides };
+  }
+
+  /** Reader with one translation run and one fixed segment page. */
+  function routesWithRun(run: TranslationRun, segments: TranslatedSegmentListResponse) {
+    return baseRoutes([
+      { match: /translations$/, response: json({ items: [run], total: 1 }) },
+      { match: /segments\?page=1/, response: json(segments) },
+    ]);
+  }
+
+  it('original mode shows only the source text', async () => {
+    vi.stubGlobal('fetch', routesWithRun(completedRun(), bothSegments()));
+    renderReader();
+
+    expect(await screen.findByText('We study things.')).toBeInTheDocument();
+    expect(screen.queryByText('Мы изучаем вещи.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Мы измеряем вещи.')).not.toBeInTheDocument();
+  });
+
+  it('translation mode shows only the translation, never duplicating the original', async () => {
+    vi.stubGlobal('fetch', routesWithRun(completedRun(), bothSegments()));
+    renderReader();
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Перевод' }));
+
+    expect(await screen.findByText('Мы изучаем вещи.')).toBeInTheDocument();
+    expect(screen.getByText('Мы измеряем вещи.')).toBeInTheDocument();
+    expect(screen.queryByText('We study things.')).not.toBeInTheDocument();
+    expect(screen.queryByText('We measure things.')).not.toBeInTheDocument();
+  });
+
+  it('parallel mode pairs original and translation inside one block per paragraph', async () => {
+    vi.stubGlobal('fetch', routesWithRun(completedRun(), bothSegments()));
+    renderReader();
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Параллельно' }));
+
+    expect(await screen.findByText('Мы изучаем вещи.')).toBeInTheDocument();
+    expect(screen.getByText('We measure things.')).toBeInTheDocument();
+    // Each pair lives in a single block: the translation node carries the
+    // original text of the same paragraph within the pair container.
+    const pair = screen.getByText('Мы изучаем вещи.').closest('.reader-paragraph__pair--parallel');
+    expect(pair).not.toBeNull();
+    expect(pair).toHaveTextContent('We study things.');
+  });
+
+  it('marks untranslated paragraphs of a completed run as missing, not pending', async () => {
+    // Completed but partially translated run: only the intro paragraph exists.
+    const partial: TranslatedSegmentListResponse = {
+      items: [introSegment()],
+      total: 1,
+      page: 1,
+      per_page: 100,
+    };
+    vi.stubGlobal('fetch', routesWithRun(runWith('completed', { translated_count: 1 }), partial));
+    renderReader();
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Перевод' }));
+
+    expect(await screen.findByText('Мы изучаем вещи.')).toBeInTheDocument();
+    expect(screen.getAllByText('Перевод сегмента отсутствует')).toHaveLength(1);
+    expect(screen.queryByText('Ожидает перевода…')).not.toBeInTheDocument();
+    // The original never duplicates under the translation.
+    expect(screen.queryByText('We measure things.')).not.toBeInTheDocument();
+  });
+
+  it('renders progressive segments of a processing run without waiting for completed', async () => {
+    const running = runWith('processing', { translated_count: 1 });
+    const partial: TranslatedSegmentListResponse = {
+      items: [introSegment()],
+      total: 1,
+      page: 1,
+      per_page: 100,
+    };
+    vi.stubGlobal('fetch', routesWithRun(running, partial));
+    renderReader();
+
+    // Confirmed processing status: the real progress fraction is shown.
+    expect(
+      await screen.findByText(/Перевод выполняется: сегменты 1\/2/),
+    ).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Параллельно' }));
+    // Already translated segments render while the run is still active.
+    expect(await screen.findByText('Мы изучаем вещи.')).toBeInTheDocument();
+    // The untranslated paragraph gets an honest pending state.
+    expect(screen.getByText('Ожидает перевода…')).toBeInTheDocument();
+    expect(screen.queryByText('Перевод сегмента отсутствует')).not.toBeInTheDocument();
+  });
+
+  it('reports a queued run honestly without a fake 0/N progress counter', async () => {
+    const queued = runWith('pending', { translated_count: 0 });
+    const empty: TranslatedSegmentListResponse = {
+      items: [],
+      total: 0,
+      page: 1,
+      per_page: 100,
+    };
+    vi.stubGlobal('fetch', routesWithRun(queued, empty));
+    renderReader();
+
+    expect(
+      await screen.findByText('Перевод в очереди: обработка ещё не началась.'),
+    ).toBeInTheDocument();
+    // No fabricated progress while processing is not confirmed.
+    expect(screen.queryByText(/сегменты 0\/2/)).not.toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Перевод' }));
+    // Queued paragraphs wait; nothing claims a permanently missing state.
+    expect(screen.getAllByText('Ожидает перевода…')).toHaveLength(2);
+    expect(screen.queryByText('Перевод сегмента отсутствует')).not.toBeInTheDocument();
+  });
+
+  it('keeps segments of an earlier completed run visible after a newer failed run', async () => {
+    const failed = runWith('failed', { id: 42, error_code: 'provider_error' });
+    const completed = completedRun();
+    const fetchMock = baseRoutes([
+      { match: /translations$/, response: json({ items: [failed, completed], total: 2 }) },
+      { match: /segments\?page=1/, response: json(bothSegments()) },
+    ]);
+    vi.stubGlobal('fetch', fetchMock);
+    renderReader();
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Параллельно' }));
+
+    // The previous successful run keeps supplying its segments.
+    expect(await screen.findByText('Мы изучаем вещи.')).toBeInTheDocument();
+    expect(screen.getByText(/Последний запуск завершился с ошибкой/)).toBeInTheDocument();
+    // A terminal failed run is never retried automatically.
+    const translateCalls = fetchMock.mock.calls.filter(([input]) =>
+      String(input).includes('/translate'),
+    );
+    expect(translateCalls).toHaveLength(0);
+  });
+
+  it('explains a failed run with no usable translation instead of empty placeholders', async () => {
+    const failed = runWith('failed', { id: 42, error_code: 'provider_error' });
+    vi.stubGlobal(
+      'fetch',
+      baseRoutes([{ match: /translations$/, response: json({ items: [failed], total: 1 }) }]),
+    );
+    renderReader();
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Перевод' }));
+
+    expect(
+      await screen.findByText(/Перевод недоступен: запуск перевода завершился с ошибкой/),
+    ).toBeInTheDocument();
+    // Every paragraph honestly reports an absent translation; nothing pretends
+    // a process is running.
+    expect(screen.getAllByText('Перевод сегмента отсутствует')).toHaveLength(2);
+    expect(screen.queryByText('Ожидает перевода…')).not.toBeInTheDocument();
+    // Manual retry remains available.
+    expect(screen.getByRole('button', { name: 'Повторить перевод' })).toBeInTheDocument();
+  });
+
+  it('reports absent segments for a completed run that stored none', async () => {
+    const empty: TranslatedSegmentListResponse = {
+      items: [],
+      total: 0,
+      page: 1,
+      per_page: 100,
+    };
+    vi.stubGlobal('fetch', routesWithRun(completedRun(), empty));
+    renderReader();
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Перевод' }));
+
+    // Terminal completed run: missing segments are reported as absent.
+    expect(await screen.findAllByText('Перевод сегмента отсутствует')).toHaveLength(2);
+    expect(screen.queryByText('Ожидает перевода…')).not.toBeInTheDocument();
+  });
+
+  it('advances queued -> processing -> completed and refreshes the segment set', async () => {
+    vi.useFakeTimers();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      let runsCalls = 0;
+      let segmentsCalls = 0;
+      const fetchMock = baseRoutes([
+        {
+          match: /translations$/,
+          response: () => {
+            runsCalls += 1;
+            const run =
+              runsCalls === 1
+                ? runWith('pending', { translated_count: 0 })
+                : runsCalls === 2
+                  ? runWith('processing', { translated_count: 1 })
+                  : runWith('completed', { translated_count: 2 });
+            return json({ items: [run], total: 1 });
+          },
+        },
+        {
+          match: /segments\?page=1/,
+          response: () => {
+            segmentsCalls += 1;
+            if (segmentsCalls === 1) {
+              return json({ items: [], total: 0, page: 1, per_page: 100 });
+            }
+            if (segmentsCalls === 2) {
+              return json({ items: [introSegment()], total: 1, page: 1, per_page: 100 });
+            }
+            return json(bothSegments());
+          },
+        },
+      ]);
+      vi.stubGlobal('fetch', fetchMock);
+      renderReader();
+
+      // Initial load: the queued state is reported without a progress counter.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(
+        screen.getByText('Перевод в очереди: обработка ещё не началась.'),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Параллельно' }));
+
+      // First poll: processing is confirmed -> real progress + progressive segment.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_000);
+      });
+      expect(screen.getByText(/Перевод выполняется: сегменты 1\/2/)).toBeInTheDocument();
+      expect(screen.getByText('Мы изучаем вещи.')).toBeInTheDocument();
+      expect(screen.getByText('Ожидает перевода…')).toBeInTheDocument();
+
+      // Second poll: completion -> the final full segment set replaces the partial one.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_000);
+      });
+      expect(screen.getByText(/Перевод готов/)).toBeInTheDocument();
+      expect(screen.getByText('Мы измеряем вещи.')).toBeInTheDocument();
+      expect(screen.queryByText('Ожидает перевода…')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('ReaderPage — hierarchical TOC (Task 07.7.3)', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    sessionStorage.clear();
+  });
+
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  function paragraph(index: number, text: string) {
+    return {
+      index,
+      text,
+      spans: [{ page_number: 1, start_offset: 0, end_offset: text.length, raw_text: text }],
+    };
+  }
+
+  /** Two levels plus a preamble section without an explicit heading level. */
+  const NESTED_STRUCTURED: LatestStructuredExtractionResponse = {
+    available: true,
+    extraction: {
+      id: 21,
+      source_extraction_id: 31,
+      structurer_name: 'heuristic-segmenter',
+      structurer_version: '0.1.0',
+      input_sha256: 'cd'.repeat(32),
+      created_at: '2026-01-02T00:00:00Z',
+      structured_data: {
+        schema_version: 1,
+        structurer_name: 'heuristic-segmenter',
+        structurer_version: '0.1.0',
+        page_count: 2,
+        sections: [
+          {
+            section_id: 'sec-intro',
+            heading: '1 Introduction',
+            heading_level: 1,
+            heading_span: null,
+            classification: { label: 'introduction', method: 'alias-map-1', evidence: 'alias_match' },
+            paragraphs: [paragraph(0, 'We study things.')],
+          },
+          {
+            section_id: 'sec-methods',
+            heading: '2 Methods',
+            heading_level: 1,
+            heading_span: null,
+            classification: { label: 'methods', method: 'alias-map-1', evidence: 'alias_match' },
+            paragraphs: [paragraph(0, 'We measure things.')],
+          },
+          {
+            section_id: 'sec-setup',
+            heading: '2.1 Setup',
+            heading_level: 2,
+            heading_span: null,
+            classification: { label: 'methods', method: 'alias-map-1', evidence: 'alias_match' },
+            paragraphs: [paragraph(0, 'We set things up.')],
+          },
+          {
+            section_id: 'sec-preamble',
+            heading: null,
+            heading_level: null,
+            heading_span: null,
+            classification: { label: 'unclassified', method: 'alias-map-1', evidence: 'none' },
+            paragraphs: [paragraph(0, 'Unlabelled text.')],
+          },
+        ],
+      },
+      warnings: [],
+    },
+  };
+
+  function routesWithNestedToc() {
+    return baseRoutes([
+      {
+        match: /structured-extractions\/latest/,
+        response: json(NESTED_STRUCTURED),
+      },
+    ]);
+  }
+
+  /** Stub jsdom's missing scrolling and record every scroll call. */
+  function stubScroll() {
+    type ScrollToLike = {
+      (options?: ScrollToOptions): void;
+      (x: number, y: number): void;
+    };
+    const calls: Array<{ top: number; behavior: string }> = [];
+    const original = Element.prototype.scrollTo as ScrollToLike | undefined;
+    Element.prototype.scrollTo = ((options?: ScrollToOptions | number) => {
+      const resolved = typeof options === 'object' && options !== null ? options : undefined;
+      calls.push({ top: resolved?.top ?? 0, behavior: resolved?.behavior ?? 'auto' });
+    }) as ScrollToLike;
+    return {
+      calls,
+      restore: () => {
+        if (original === undefined) {
+          Reflect.deleteProperty(Element.prototype, 'scrollTo');
+        } else {
+          Element.prototype.scrollTo = original;
+        }
+      },
+    };
+  }
+
+  it('renders nested TOC levels strictly by heading_level and keeps unlevelled headings', async () => {
+    vi.stubGlobal('fetch', routesWithNestedToc());
+    renderReader();
+    await screen.findByText('We study things.');
+
+    const toc = screen.getByRole('complementary', { name: 'Содержание' });
+    // Every section has a TOC entry, including the unlevelled preamble.
+    expect(toc.querySelectorAll('.reader-toc__item')).toHaveLength(4);
+
+    // "2.1 Setup" nests one level below "2 Methods" inside a nested list.
+    const setupButton = screen.getByRole('button', { name: '2.1 Setup' });
+    const setupItem = setupButton.closest('li');
+    expect(setupItem?.className).toContain('reader-toc__item--depth-1');
+    const setupList = setupButton.closest('ol');
+    expect(setupList?.className).toContain('reader-toc__list--nested');
+    expect(setupItem?.parentElement).toBe(setupList);
+
+    // Top-level entries render in the root list, not nested.
+    const introButton = screen.getByRole('button', { name: '1 Introduction' });
+    expect(introButton.closest('ol')?.className).not.toContain('reader-toc__list--nested');
+    expect(introButton.closest('li')?.className).toContain('reader-toc__item--depth-0');
+
+    // The unlevelled preamble falls back to a nested entry, never disappears.
+    const preambleButton = screen.getByRole('button', { name: 'Раздел' });
+    expect(preambleButton.closest('ol')?.className).toContain('reader-toc__list--nested');
+  });
+
+  it('scrolls to the matching section when a nested TOC entry is activated', async () => {
+    vi.stubGlobal('fetch', routesWithNestedToc());
+    const scroll = stubScroll();
+    try {
+      renderReader();
+      await screen.findByText('We study things.');
+
+      // Give every rendered section a distinct offsetTop so the scroll target
+      // proves which anchor the TOC entry selected (jsdom offsetTop = 0).
+      for (const section of document.querySelectorAll('section.reader-section')) {
+        const position = Number(section.id.replace('reader-section-', ''));
+        Object.defineProperty(section, 'offsetTop', { value: position * 100 });
+      }
+
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: '2.1 Setup' }));
+
+      // "2.1 Setup" is section position 2: offsetTop 200 plus the 8px top
+      // correction of the scroll container -> top 208, smooth behavior.
+      expect(scroll.calls).toEqual([{ top: 208, behavior: 'smooth' }]);
+    } finally {
+      scroll.restore();
+    }
+  });
+
+  it('keeps keyboard access to TOC navigation', async () => {
+    vi.stubGlobal('fetch', routesWithNestedToc());
+    const scroll = stubScroll();
+    try {
+      renderReader();
+      await screen.findByText('We study things.');
+
+      const setupButton = screen.getByRole('button', { name: '2.1 Setup' });
+      setupButton.focus();
+      expect(setupButton).toHaveFocus();
+      await userEvent.keyboard('{Enter}');
+
+      // The anchor of the nested entry exists in the article body.
+      expect(document.getElementById('reader-section-2')).not.toBeNull();
+      expect(scroll.calls).toEqual([{ top: 8, behavior: 'smooth' }]);
+    } finally {
+      scroll.restore();
+    }
   });
 });

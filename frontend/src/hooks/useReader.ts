@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   enqueueTranslation,
@@ -7,7 +8,7 @@ import {
 } from '../api/translations';
 import { fetchDocument, fetchLatestStructuredExtraction } from '../api/documents';
 import { documentKeys } from './useDocuments';
-import type { TranslatedSegment } from '../types/api';
+import type { TranslatedSegment, TranslationRun, TranslationRunStatus } from '../types/api';
 
 const READER_POLL_INTERVAL_MS = 4_000;
 
@@ -58,19 +59,35 @@ export function useReaderTranslationRuns(documentId: number, artifactId: number 
 }
 
 /**
- * All translated segments of one completed run. Handles API pagination:
+ * All translated segments of one run (Task 07.7.2). Handles API pagination:
  * pages are fetched sequentially (per_page=100) until the declared total is
  * collected, so long articles never lose segments.
+ *
+ * Progressive rendering: while the run is still `pending` or `processing`,
+ * the segment query keeps polling, so already translated segments render
+ * without waiting for `completed`. When the run flips to a terminal status,
+ * the final full segment set is fetched once more (the last polled snapshot
+ * can be one poll behind the completion).
  */
-export function useAllTranslationSegments(documentId: number, runId: number | null) {
-  return useQuery({
+export function useAllTranslationSegments(documentId: number, run: TranslationRun | null) {
+  const queryClient = useQueryClient();
+  const runId = run?.id ?? null;
+  const status = run?.status ?? null;
+
+  const segmentsQuery = useQuery({
     queryKey: readerKeys.allSegments(documentId, runId ?? -1),
     queryFn: async ({ signal }) => {
       const collected: TranslatedSegment[] = [];
       let page = 1;
       // Bounded pagination loop; the backend caps per_page at 100.
       for (let guard = 0; guard < 200; guard += 1) {
-        const batch = await fetchTranslationSegments(documentId, runId as number, page, 100, signal);
+        const batch = await fetchTranslationSegments(
+          documentId,
+          runId as number,
+          page,
+          100,
+          signal,
+        );
         collected.push(...batch.items);
         if (collected.length >= batch.total || batch.items.length === 0) break;
         page += 1;
@@ -78,7 +95,26 @@ export function useAllTranslationSegments(documentId: number, runId: number | nu
       return collected;
     },
     enabled: runId !== null,
+    refetchInterval:
+      status === 'pending' || status === 'processing' ? READER_POLL_INTERVAL_MS : false,
   });
+
+  // Final refresh on the active -> completed transition: invalidation runs
+  // exactly once per transition, never on every render.
+  const previousStatus = useRef<TranslationRunStatus | null>(null);
+  useEffect(() => {
+    if (
+      previousStatus.current !== null &&
+      previousStatus.current !== 'completed' &&
+      status === 'completed' &&
+      runId !== null
+    ) {
+      void queryClient.invalidateQueries({ queryKey: readerKeys.allSegments(documentId, runId) });
+    }
+    previousStatus.current = status;
+  }, [status, runId, documentId, queryClient]);
+
+  return segmentsQuery;
 }
 
 /**

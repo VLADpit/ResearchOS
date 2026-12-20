@@ -339,7 +339,7 @@ class TestEndToEndPipeline:
 
             worker = TranslationWorker(
                 session_factory=contour.factory,
-                provider_factory=lambda name, version, model, params: provider,
+                provider_factory=lambda *args: provider,
                 poll_interval_seconds=0.05,
                 lease_duration_seconds=5.0,
                 heartbeat_interval_seconds=1.0,
@@ -366,7 +366,7 @@ class TestEndToEndPipeline:
             provider.calls.clear()
             resume_worker = TranslationWorker(
                 session_factory=contour.factory,
-                provider_factory=lambda name, version, model, params: provider,
+                provider_factory=lambda *args: provider,
                 poll_interval_seconds=0.05,
                 lease_duration_seconds=5.0,
                 heartbeat_interval_seconds=1.0,

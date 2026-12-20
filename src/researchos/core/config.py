@@ -92,6 +92,26 @@ class Settings(BaseSettings):
     # worker stops polling before it is cancelled (its claim is then released
     # immediately instead of waiting for lease expiry).
     translation_worker_drain_timeout_seconds: float = Field(default=30.0, gt=0)
+    # Local translation provider (Task T3): Qwen3-1.7B Q8_0 served by a
+    # long-lived loopback-only llama-server process. Disabled by default —
+    # the model is never loaded without this explicit opt-in. When enabled,
+    # the weights and the llama-server executable must be user-provided
+    # paths: weights are never downloaded by the application and never live
+    # inside the install directory. The host is loopback-only by design.
+    local_translation_enabled: bool = False
+    local_translation_server_path: Path | None = None
+    local_translation_model_path: Path | None = None
+    local_translation_host: str = "127.0.0.1"
+    local_translation_port: int = Field(default=8765, ge=1, le=65535)
+    # Prompt context window for the local server (tokens). 4096 fits the
+    # measured segment sizes of the T2 benchmark corpus with headroom.
+    local_translation_context_size: int = Field(default=4096, ge=512)
+    # Per-segment request timeout: T2 measured 33-57 s per fragment with a
+    # 245 s stress outlier on a slower runtime; the default is generous.
+    local_translation_request_timeout_seconds: float = Field(default=900.0, gt=0)
+    # Readiness budget for the server process to load the model and answer
+    # /health after spawn (cold-disk load of a ~1.8 GB GGUF can be slow).
+    local_translation_readiness_timeout_seconds: float = Field(default=300.0, gt=0)
     # Visual Assets embedded raster extraction limits (Task 07.4-V2). These
     # bounds are frozen into every run's engine_params snapshot, so a stored
     # run always records the exact limits its assets were produced under.
@@ -173,6 +193,26 @@ class Settings(BaseSettings):
                 "TRANSLATION_WORKER_HEARTBEAT_INTERVAL_SECONDS must be smaller "
                 "than TRANSLATION_WORKER_LEASE_DURATION_SECONDS"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_local_translation_settings(self) -> "Settings":
+        """Local model server is loopback-only and needs explicit paths."""
+        if self.local_translation_host not in ("127.0.0.1", "::1", "localhost"):
+            raise ValueError("LOCAL_TRANSLATION_HOST must be a loopback address")
+        if self.local_translation_enabled:
+            if self.local_translation_server_path is None:
+                raise ValueError(
+                    "LOCAL_TRANSLATION_SERVER_PATH is required when local translation is enabled"
+                )
+            if self.local_translation_model_path is None:
+                raise ValueError(
+                    "LOCAL_TRANSLATION_MODEL_PATH is required when local translation is enabled"
+                )
+            if not self.local_translation_server_path.is_file():
+                raise ValueError("LOCAL_TRANSLATION_SERVER_PATH is not an existing file")
+            if not self.local_translation_model_path.is_file():
+                raise ValueError("LOCAL_TRANSLATION_MODEL_PATH is not an existing file")
         return self
 
     @model_validator(mode="after")

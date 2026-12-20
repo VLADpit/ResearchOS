@@ -117,9 +117,27 @@ Contract: `docs/translation_design.md`. The module lives entirely in
   (migration `0006_create_translation_tables`), append-only immutable
   segments, race-safe enqueue dedupe via a partial unique index.
 - `TranslationProvider` abstraction with an OpenAI-compatible HTTP provider
-  (`httpx`, no vendor SDK); model/provider/base URL come from
-  `TRANSLATION_PROVIDER_*` settings and are never persisted (secrets stay
-  runtime-only).
+  (`httpx`, no vendor SDK). Runtime material (base URL, model, timeout, API
+  key) is stored per provider in `translation_provider_settings`
+  (migration `0011_provider_settings`; the API key only as a Fernet
+  ciphertext, master key never in PostgreSQL) and is never part of any run
+  snapshot or hash.
+- Active-provider selection (Task T4.2-B) is a persisted operator choice
+  (`translation_provider_settings.is_active`, migration
+  `0012_active_provider`, at most one active row) managed via
+  `POST /api/v1/documents/translation/providers/{provider_name}/activate`.
+  Enqueue and the worker read it from the database — `LOCAL_TRANSLATION_ENABLED`
+  no longer selects providers (it remains only the explicit consent gate for
+  spawning the local model). A missing/invalid active configuration makes
+  enqueue fail with HTTP 503 without creating a run; the worker fails a run
+  whose stored provider configuration is absent with the terminal
+  `provider_configuration` error code.
+- Local provider (Task T3): the hash-verified Qwen3-1.7B Q8_0 checkpoint
+  served by a long-lived loopback-only `llama-server` process
+  (`LOCAL_TRANSLATION_ENABLED`, default disabled — enabling it is the
+  explicit consent to load the model). `providers/local_llama.py` reuses the
+  same OpenAI-compatible contract, so runs, validation, retry and resume are
+  identical; see `docs/translation_local_provider_t3.md`.
 - `TranslationService` (phased enqueue/segment processing) and a separate
   PostgreSQL-backed `TranslationWorker`
   (`TRANSLATION_WORKER_ENABLED`, default disabled) with claim/lease/retry,
@@ -440,6 +458,11 @@ Implemented endpoints (versioned under `/api/v1`):
 | | `GET` | `/api/v1/documents/{document_id}/structured-extractions/{extraction_id}/translations` | Translation run history for one artifact (newest first) |
 | | `GET` | `/api/v1/documents/{document_id}/translations/{run_id}` | One translation run status with progress and safe error info |
 | | `GET` | `/api/v1/documents/{document_id}/translations/{run_id}/segments` | Paginated translated segments in deterministic total order |
+| | `GET` | `/api/v1/documents/translation/providers` | List translation provider settings (non-secret fields only) and the persisted active provider |
+| | `PUT` | `/api/v1/documents/translation/providers/{provider_name}/config` | Create or fully replace one provider's settings (API key stored encrypted only) |
+| | `DELETE` | `/api/v1/documents/translation/providers/{provider_name}/config` | Delete one provider's settings (the active provider is protected, 409) |
+| | `POST` | `/api/v1/documents/translation/providers/{provider_name}/activate` | Persist the active-provider choice used by fresh translation enqueues |
+| | `POST` | `/api/v1/documents/translation/providers/{provider_name}/test-connection` | Probe provider connectivity cheaply without saving anything |
 | | `POST` | `/api/v1/documents/{document_id}/extractions/{extraction_id}/visual-runs/embedded-raster` | Enqueue a V2 embedded-raster visual run (202 new / 200 reused active run) |
 | | `POST` | `/api/v1/documents/{document_id}/extractions/{extraction_id}/visual-runs/rendered-region` | Enqueue a V3 geometric region detection + rendering run |
 | | `GET` | `/api/v1/documents/{document_id}/visual-runs` | Visual run history for a document (newest first) |
@@ -1127,6 +1150,13 @@ TRANSLATION_WORKER_ENABLED=true
 TRANSLATION_PROVIDER_BASE_URL=https://api.example.com/v1
 TRANSLATION_PROVIDER_API_KEY=  # optional for local servers without auth
 TRANSLATION_PROVIDER_MODEL=<model-name>
+
+# Optional local provider (Task T3): Qwen3-1.7B Q8_0 behind a long-lived
+# loopback-only llama-server. Enabling it is the explicit consent to load
+# the model (~6.3 GB peak RAM). Weights are never downloaded by the app.
+# LOCAL_TRANSLATION_ENABLED=true
+# LOCAL_TRANSLATION_SERVER_PATH=C:\path\to\llama-server.exe
+# LOCAL_TRANSLATION_MODEL_PATH=C:\path\to\Qwen3-1.7B-Q8_0.gguf
 ```
 
 Then start PostgreSQL (`docker compose up -d db`), apply migrations

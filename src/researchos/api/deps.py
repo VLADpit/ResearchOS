@@ -21,8 +21,12 @@ from researchos.documents.openaccess import OpenAccessService
 from researchos.documents.service import DocumentService
 from researchos.documents.storage.base import StorageAdapter
 from researchos.documents.structuring import HeuristicSegmenter, StructuringService
-from researchos.documents.translation.providers import OpenAICompatibleTranslationProvider
+from researchos.documents.translation.active_provider import (
+    assert_active_provider,
+    resolve_active_provider,
+)
 from researchos.documents.translation.service import TranslationService
+from researchos.documents.translation.settings_service import ProviderSettingsService
 from researchos.documents.visuals.query_service import VisualQueryService
 from researchos.documents.visuals.region_service import RegionExtractionService
 from researchos.documents.visuals.service import VisualExtractionService
@@ -40,6 +44,7 @@ __all__ = [
     "get_openaccess_service",
     "get_paper_service",
     "get_provider",
+    "get_provider_settings_service",
     "get_reading_position_service",
     "get_region_extraction_service",
     "get_session",
@@ -135,21 +140,44 @@ def get_translation_service(
     return TranslationService(session)
 
 
+def get_provider_settings_service(
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> ProviderSettingsService:
+    """Build a :class:`ProviderSettingsService` bound to the request session.
+
+    Serves the translation provider settings CRUD and test-connection routes
+    (Task T4.2-A). The secret cipher, the SSRF resolver and the probe HTTP
+    client are resolved inside the service (lazily for the cipher), so the
+    dependency stays a plain session-bound construction.
+    """
+    return ProviderSettingsService(session)
+
+
 async def get_translation_enqueue_service(
     session: AsyncSession = Depends(get_session),  # noqa: B008
 ) -> AsyncIterator[TranslationService]:
-    """Build a :class:`TranslationService` with a configured provider for enqueue.
+    """Build a :class:`TranslationService` with the persisted active provider.
 
-    The provider is constructed from the current settings and closed after the
-    request: enqueue only snapshots the provider generation identity (§8.2.1)
-    and never performs a provider HTTP call inside the request — the worker
-    owns all provider traffic. Missing or invalid provider configuration
-    raises ``ProviderConfigurationError`` at construction (mapped to HTTP 503
-    by the centralized exception handlers), never a silent fallback.
+    The provider is built from the DB-stored active provider settings
+    (Task T4.2-B): the active choice lives in
+    ``translation_provider_settings.is_active`` and is no longer derived from
+    ``LOCAL_TRANSLATION_ENABLED``. Enqueue only snapshots the provider
+    generation identity (§8.2.1) and never performs a provider HTTP call
+    inside the request — the worker owns all provider traffic (including
+    spawning the local llama-server on the first segment). A missing or
+    invalid active configuration raises ``ProviderConfigurationError``
+    **before** any run row is created (mapped to HTTP 503 by the centralized
+    exception handlers), so a failed enqueue never leaves a hung pending run.
+
+    The ``enqueue_guard`` closes the residual enqueue/delete race: the run is
+    created inside a transaction that first locks and re-verifies the active
+    settings row (``SELECT ... FOR UPDATE``), so a concurrent
+    activate/delete of provider settings is serialized against the run
+    creation and a pending run can never reference a deleted configuration.
     """
-    provider = OpenAICompatibleTranslationProvider()
+    provider = await resolve_active_provider(session)
     try:
-        yield TranslationService(session, provider)
+        yield TranslationService(session, provider, enqueue_guard=assert_active_provider)
     finally:
         await provider.aclose()
 

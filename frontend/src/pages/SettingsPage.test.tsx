@@ -4,6 +4,37 @@ import userEvent from '@testing-library/user-event';
 import { SettingsPage } from './SettingsPage';
 import { mockFetchRoutes, mockJsonResponse, renderWithProviders } from '../test/testUtils';
 
+/** Unconfigured provider listing so the settings section loads without errors. */
+const emptyProviderList = {
+  active_provider: null,
+  providers: [
+    {
+      provider_name: 'openai_compatible',
+      provider_version: '1.0.0',
+      configured: false,
+      is_active: false,
+      base_url: null,
+      default_model_name: null,
+      timeout_seconds: null,
+      api_key_set: false,
+      created_at: null,
+      updated_at: null,
+    },
+    {
+      provider_name: 'local_llama',
+      provider_version: '1.0.0',
+      configured: false,
+      is_active: false,
+      base_url: null,
+      default_model_name: null,
+      timeout_seconds: null,
+      api_key_set: false,
+      created_at: null,
+      updated_at: null,
+    },
+  ],
+};
+
 describe('SettingsPage', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -16,6 +47,10 @@ describe('SettingsPage', () => {
       'fetch',
       mockFetchRoutes([
         { match: /\/health$/, response: mockJsonResponse(200, { status: 'healthy' }) },
+        {
+          match: /\/documents\/translation\/providers$/,
+          response: mockJsonResponse(200, emptyProviderList),
+        },
       ]),
     );
     renderWithProviders(<SettingsPage />, { route: '/settings' });
@@ -32,6 +67,10 @@ describe('SettingsPage', () => {
       'fetch',
       mockFetchRoutes([
         { match: /\/health$/, response: mockJsonResponse(200, { status: 'healthy' }) },
+        {
+          match: /\/documents\/translation\/providers$/,
+          response: mockJsonResponse(200, emptyProviderList),
+        },
       ]),
     );
     renderWithProviders(<SettingsPage />, { route: '/settings' });

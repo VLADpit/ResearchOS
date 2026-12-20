@@ -46,7 +46,7 @@ service also never touches ``attempts``, ``processing_token`` or
 :meth:`translate_segment` is only used as the persistence ownership guard.
 """
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
@@ -104,6 +104,16 @@ from .validation import (
 _HEADING_KIND: str = SegmentKind.HEADING.value
 _PARAGRAPH_KIND: str = SegmentKind.PARAGRAPH.value
 _HEADING_INDEX: int = -1
+
+#: Atomicity guard of the enqueue path: called inside the run-creation
+#: transaction (before the run INSERT) with the session and the provider
+#: identity being enqueued. The enqueue dependency injects
+#: :func:`~researchos.documents.translation.active_provider.
+#: assert_active_provider`, which re-verifies under a ``SELECT ... FOR
+#: UPDATE`` row lock that the frozen provider is still the persisted active
+#: provider — serializing the run creation against concurrent
+#: activate/delete of provider settings. No network I/O happens inside it.
+EnqueueGuard = Callable[[AsyncSession, str], Awaitable[None]]
 
 
 @runtime_checkable
@@ -291,9 +301,16 @@ class TranslationService:
     open across a provider HTTP call (see the module docstring).
     """
 
-    def __init__(self, session: AsyncSession, provider: TranslationProvider | None = None) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        provider: TranslationProvider | None = None,
+        *,
+        enqueue_guard: EnqueueGuard | None = None,
+    ) -> None:
         self._session = session
         self._provider = provider
+        self._enqueue_guard = enqueue_guard
         self._documents = DocumentRepository(session)
         self._extractions = ExtractionResultRepository(session)
         self._structured = StructuredExtractionRepository(session)
@@ -367,6 +384,13 @@ class TranslationService:
             provider_params=params,
         )
         async with self._phase():
+            if self._enqueue_guard is not None:
+                # Atomicity guard (injected by the enqueue dependency): the
+                # active settings row is locked and re-verified inside this
+                # same transaction, so a concurrent activate/delete of the
+                # provider settings cannot strand the new run with a deleted
+                # configuration (residual enqueue/delete race, T4.2-B).
+                await self._enqueue_guard(self._session, provider.provider_name)
             run, inserted = await self._runs.create_or_reuse_active(run_input)
         return TranslationEnqueueResult(
             run_id=run.id, created=inserted, segment_count=run_input.segment_count

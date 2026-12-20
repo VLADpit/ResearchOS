@@ -240,10 +240,13 @@ async def e2e_contour(
     monkeypatch.setattr(main_module, "async_session_maker", factory)
     monkeypatch.setattr(main_module, "dispose_db", fake_dispose_db)
     monkeypatch.setattr(main_module, "OpenAlexProvider", lambda: paper_provider)
+    # The worker now also passes the run provider's runtime config (read
+    # from the persisted settings at claim time, Task T4.2-B); the fake
+    # ignores every argument.
     monkeypatch.setattr(
         main_module,
         "resolve_provider",
-        lambda name, version, model, params: translation_provider,
+        lambda *args: translation_provider,
     )
 
     app = create_app()

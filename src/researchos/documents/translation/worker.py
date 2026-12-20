@@ -56,6 +56,8 @@ from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from researchos.documents.translation.active_provider import decrypt_api_key
+from researchos.documents.translation.crypto import LazySecretCipher, SecretCipher
 from researchos.documents.translation.exceptions import (
     TranslationError,
     TranslationOwnershipLostError,
@@ -65,18 +67,29 @@ from researchos.documents.translation.exceptions import (
     run_error_code,
 )
 from researchos.documents.translation.models import TranslatedSegment
-from researchos.documents.translation.providers import resolve_provider
+from researchos.documents.translation.providers import (
+    ProviderRuntimeConfig,
+    resolve_provider,
+)
 from researchos.documents.translation.providers.base import TranslationProvider
 from researchos.documents.translation.repository import TranslationRepository
 from researchos.documents.translation.service import TranslationService
+from researchos.documents.translation.settings_repository import (
+    TranslationProviderSettingsRepository,
+)
 from researchos.documents.translation.validation import ExpectedSegment
 
 logger = logging.getLogger(__name__)
 
 #: Factory resolving a claimed run's frozen generation identity (§7.1) into
-#: a provider instance; raises ``ProviderConfigurationError`` when the exact
-#: implementation is not present in the current build.
-ProviderFactory = Callable[[str, str, str, Mapping[str, Any]], TranslationProvider]
+#: a provider instance, together with the run provider's runtime material
+#: read from the persisted settings at claim time (Task T4.2-B; ``None``
+#: when no settings row exists). Raises ``ProviderConfigurationError`` when
+#: the exact implementation is not present in the current build or the
+#: stored runtime configuration is incomplete.
+ProviderFactory = Callable[
+    [str, str, str, Mapping[str, Any], ProviderRuntimeConfig | None], TranslationProvider
+]
 
 # Failure codes that may be rescheduled automatically while the attempts
 # budget remains (§11.1/§11.2). ``translation_interrupted`` is deliberately
@@ -177,6 +190,7 @@ class TranslationWorker:
         heartbeat_interval_seconds: float = 20.0,
         max_attempts: int = 3,
         drain_timeout_seconds: float = 30.0,
+        cipher: SecretCipher | None = None,
     ) -> None:
         if heartbeat_interval_seconds >= lease_duration_seconds:
             raise ValueError(
@@ -184,6 +198,10 @@ class TranslationWorker:
             )
         self._session_factory = session_factory
         self._provider_factory = provider_factory
+        # Runtime secret boundary (Task T4.2-B): decrypts the stored provider
+        # API key lazily — the master key is only resolved when a run's
+        # provider actually has a stored key.
+        self._cipher: SecretCipher = cipher if cipher is not None else LazySecretCipher()
         self._poll_interval_seconds = poll_interval_seconds
         self._lease_duration_seconds = lease_duration_seconds
         self._heartbeat_interval_seconds = heartbeat_interval_seconds
@@ -337,6 +355,12 @@ class TranslationWorker:
     async def _run_attempt(self, run_id: int, token: str) -> None:
         """Run one claimed attempt to completion. Never raises to the loop.
 
+        Provider resolution (Task T4.2-B): the opening transaction reads the
+        run's frozen generation identity **and** the run provider's persisted
+        settings row, then commits — decryption and provider construction run
+        after the transaction has ended, so no database transaction is open
+        while any network operation starts.
+
         The attempt session is used exclusively by the service (its phases
         open and close their own short transactions, so no transaction stays
         open across a provider HTTP call); the heartbeat, ownership probes
@@ -362,11 +386,41 @@ class TranslationWorker:
                     run.model_name,
                     dict(run.provider_params),
                 )
+                # Runtime material of the run's provider, read in the same
+                # short transaction (Task T4.2-B): base URL, encrypted API
+                # key and timeout come from the persisted settings of
+                # ``run.provider_name``. Only plain values (the ciphertext
+                # stays ciphertext) leave the transaction; decryption and
+                # provider construction run after the commit and before any
+                # network I/O. ``None`` means "no stored settings row".
+                settings_row = await TranslationProviderSettingsRepository(
+                    session, self._cipher
+                ).get_by_provider_name(run.provider_name)
+                stored_runtime = (
+                    None
+                    if settings_row is None
+                    else (
+                        settings_row.base_url,
+                        settings_row.api_key_encrypted,
+                        settings_row.timeout_seconds,
+                    )
+                )
                 await session.commit()
             provider_name, provider_version, model_name, provider_params = generation
+            runtime: ProviderRuntimeConfig | None = None
+            if stored_runtime is not None:
+                base_url, api_key_encrypted, timeout_seconds = stored_runtime
+                runtime = ProviderRuntimeConfig(
+                    base_url=base_url,
+                    # decrypt_api_key maps secret-store failures to
+                    # ProviderConfigurationError (non-retryable) and never
+                    # embeds key material in the message.
+                    api_key=decrypt_api_key(api_key_encrypted, cipher=self._cipher),
+                    timeout_seconds=timeout_seconds,
+                )
             try:
                 provider = self._provider_factory(
-                    provider_name, provider_version, model_name, provider_params
+                    provider_name, provider_version, model_name, provider_params, runtime
                 )
             except TranslationProviderError:
                 # Exact-version resolution failed (§7.1): non-retryable.

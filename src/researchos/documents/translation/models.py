@@ -13,8 +13,10 @@ from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -274,5 +276,83 @@ class TranslatedSegment(Base):
             "run_id",
             "paragraph_id",
             name="uq_translated_segments_paragraph_id",
+        ),
+    )
+
+
+class TranslationProviderSettings(Base):
+    """Persisted runtime settings for one translation provider (Task T4.1).
+
+    One row per ``provider_name`` holding the operator-configured runtime
+    material of a provider: base URL, default model, request timeout and the
+    API key. This is the approved contract change of design §8.2.1: secrets
+    MAY be persisted now, but **only encrypted** — ``api_key_encrypted``
+    carries a Fernet token produced by
+    :class:`~researchos.documents.translation.crypto.SecretCipher`; a
+    plaintext key never reaches this table, a log or a hash. The encryption
+    master key is never stored in PostgreSQL (environment variable or
+    Windows DPAPI-protected file, see ``translation.crypto``).
+
+    Compatibility by construction: the table is purely additive with **no
+    foreign keys** in either direction. ``provider_name`` carries the same
+    stable provider identity values as ``translation_runs.provider_name``
+    (``openai_compatible``, ``local_llama``) by application convention only;
+    existing runs and their frozen generation identity are untouched, and a
+    settings change never rewrites or invalidates any run row (§8.2.1 keeps
+    per-run snapshots immutable).
+    """
+
+    __tablename__ = "translation_provider_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Stable provider identity, same vocabulary as translation_runs; unique so
+    # exactly one settings row exists per provider.
+    provider_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Runtime-only endpoint material: never part of any run snapshot or hash.
+    base_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    # Default model applied when a request does not name one explicitly.
+    default_model_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Per-request timeout in seconds; the DB CHECK keeps it strictly positive.
+    timeout_seconds: Mapped[float] = mapped_column(
+        Float, nullable=False, default=60.0, server_default="60"
+    )
+    # Fernet-encrypted API key token (ASCII); NULL means "no key configured".
+    # Plaintext is never stored here (§8.2.1 as amended by Task T4.1).
+    api_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Persisted active-provider selection (Task T4.2-B): enqueue and the
+    # worker read the active choice from this column instead of deriving it
+    # from ``LOCAL_TRANSLATION_ENABLED``. At most one row may be active at
+    # any time, enforced by the partial unique index
+    # ``uq_translation_provider_settings_single_active``.
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "timeout_seconds > 0",
+            name="ck_translation_provider_settings_timeout_positive",
+        ),
+        UniqueConstraint(
+            "provider_name",
+            name="uq_translation_provider_settings_provider_name",
+        ),
+        # Single-active guard (Task T4.2-B): the partial unique index covers
+        # exactly the active rows, so at most one provider can be active —
+        # the database, not application logic, rejects a second activation.
+        Index(
+            "uq_translation_provider_settings_single_active",
+            "is_active",
+            unique=True,
+            postgresql_where=text("is_active"),
         ),
     )

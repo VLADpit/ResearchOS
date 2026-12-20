@@ -161,6 +161,7 @@ async def pg_session(migrated_test_database: str) -> AsyncGenerator[AsyncSession
         await session.execute(
             text(
                 "TRUNCATE TABLE reading_position, paper_library_state, "
+                "translation_provider_settings, "
                 "visual_assets, visual_extraction_runs, "
                 "translated_segments, translation_runs, "
                 "structured_extractions, extraction_results, "
