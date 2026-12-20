@@ -44,6 +44,61 @@ const SHUTDOWN_GRACE_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESTARTS: u8 = 1;
 /// Environment variables that must never leak into the frozen backend.
 const POISONED_ENV_VARS: [&str; 3] = ["PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"];
+/// Environment variable prefixes that must never be inherited from the
+/// parent process. The legacy ``TRANSLATION_PROVIDER_*`` variables were
+/// removed from the supervisor contract (provider settings live exclusively
+/// in the backend database now), but an old desktop session may still carry
+/// them in its environment — inheriting them could resurrect a plaintext
+/// provider configuration path that must stay dead.
+const BLOCKED_ENV_PREFIXES: [&str; 1] = ["TRANSLATION_PROVIDER_"];
+
+/// Builds the isolated child environment from the parent environment:
+/// poisoned and blocked variables are dropped, then the per-run runtime
+/// material is appended. Kept as a pure function so the leak guarantees are
+/// unit-testable without spawning anything.
+fn build_spawn_env(
+    parent_vars: &[(String, String)],
+    port: u16,
+    token: &str,
+    shutdown_file: &Path,
+    database_url: &str,
+    storage_root: &str,
+    workers_enabled: bool,
+) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = parent_vars
+        .iter()
+        .filter(|(key, _)| {
+            !POISONED_ENV_VARS.contains(&key.as_str())
+                && !BLOCKED_ENV_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
+        })
+        .cloned()
+        .collect();
+    env.push(("ROS_HOST".into(), "127.0.0.1".into()));
+    env.push(("ROS_PORT".into(), port.to_string()));
+    env.push(("ROS_API_TOKEN".into(), token.to_string()));
+    env.push((
+        "ROS_SHUTDOWN_FILE".into(),
+        shutdown_file.to_string_lossy().into_owned(),
+    ));
+    env.push(("DATABASE_URL".into(), database_url.to_string()));
+    env.push(("STORAGE_ROOT".into(), storage_root.to_string()));
+    // The packaged WebView origin must pass the backend CORS gate: the
+    // token middleware alone would reject the CORS preflight (OPTIONS)
+    // that the WebView sends before any /api/ request
+    // (Task 07.5-E2.1 defect fix). CORS is outermost middleware and
+    // answers preflights before auth; the token gate remains the actual
+    // protection for non-browser callers.
+    env.push(("CORS_ORIGIN".into(), "http://tauri.localhost".into()));
+    if workers_enabled {
+        env.push(("WORKER_ENABLED".into(), "true".into()));
+        env.push(("TRANSLATION_WORKER_ENABLED".into(), "true".into()));
+        env.push(("VISUAL_WORKER_ENABLED".into(), "true".into()));
+    }
+    // No TRANSLATION_PROVIDER_* forwarding: provider runtime material
+    // (base URL, encrypted API key, model, timeout) comes exclusively
+    // from the persisted provider settings in the backend database.
+    env
+}
 
 /// Runtime configuration handed to the frontend via `get_runtime_config`.
 #[derive(Clone)]
@@ -312,33 +367,15 @@ impl BackendSupervisor {
         // A stale signal file from a previous run would kill the new backend.
         let _ = fs::remove_file(&shutdown_file);
 
-        let mut env: Vec<(String, String)> = std::env::vars()
-            .filter(|(key, _)| !POISONED_ENV_VARS.contains(&key.as_str()))
-            .collect();
-        env.push(("ROS_HOST".into(), "127.0.0.1".into()));
-        env.push(("ROS_PORT".into(), port.to_string()));
-        env.push(("ROS_API_TOKEN".into(), token.clone()));
-        env.push((
-            "ROS_SHUTDOWN_FILE".into(),
-            shutdown_file.to_string_lossy().into_owned(),
-        ));
-        env.push(("DATABASE_URL".into(), database_url));
-        env.push(("STORAGE_ROOT".into(), storage_root));
-        // The packaged WebView origin must pass the backend CORS gate: the
-        // token middleware alone would reject the CORS preflight (OPTIONS)
-        // that the WebView sends before any /api/ request
-        // (Task 07.5-E2.1 defect fix). CORS is outermost middleware and
-        // answers preflights before auth; the token gate remains the actual
-        // protection for non-browser callers.
-        env.push(("CORS_ORIGIN".into(), "http://tauri.localhost".into()));
-        if workers_enabled {
-            env.push(("WORKER_ENABLED".into(), "true".into()));
-            env.push(("TRANSLATION_WORKER_ENABLED".into(), "true".into()));
-            env.push(("VISUAL_WORKER_ENABLED".into(), "true".into()));
-        }
-        // No TRANSLATION_PROVIDER_* forwarding: provider runtime material
-        // (base URL, encrypted API key, model, timeout) comes exclusively
-        // from the persisted provider settings in the backend database.
+        let env = build_spawn_env(
+            &std::env::vars().collect::<Vec<(String, String)>>(),
+            port,
+            &token,
+            &shutdown_file,
+            &database_url,
+            &storage_root,
+            workers_enabled,
+        );
 
         let plan = SpawnPlan {
             cwd: exe.parent().unwrap_or_else(|| Path::new(".")).to_path_buf(),
@@ -868,5 +905,96 @@ mod tests {
         assert!(config.database_url.is_none());
         assert!(config.storage_root.is_none());
         assert!(config.workers_enabled.is_none());
+    }
+
+    #[test]
+    fn spawn_env_never_inherits_legacy_translation_provider_variables() {
+        // A stale desktop session may still carry the removed plaintext
+        // provider variables (and poisoned Python variables) in its
+        // environment. None of them may reach the frozen backend.
+        let parent = vec![
+            ("PATH".to_string(), "C:\\Windows".to_string()),
+            ("SYSTEMROOT".to_string(), "C:\\Windows".to_string()),
+            ("TRANSLATION_PROVIDER_BASE_URL".to_string(), "https://legacy.example.test/v1".to_string()),
+            ("TRANSLATION_PROVIDER_API_KEY".to_string(), "sk-***".to_string()),
+            ("TRANSLATION_PROVIDER_MODEL".to_string(), "legacy-model".to_string()),
+            ("TRANSLATION_PROVIDER_TIMEOUT_SECONDS".to_string(), "60".to_string()),
+            ("PYTHONPATH".to_string(), "C:\\poison".to_string()),
+            ("PYTHONHOME".to_string(), "C:\\poison".to_string()),
+            ("PYTHONSTARTUP".to_string(), "C:\\poison.py".to_string()),
+        ];
+        let env = build_spawn_env(
+            &parent,
+            8765,
+            "test-token",
+            Path::new("C:\\vault\\backend.shutdown"),
+            "postgresql+asyncpg://user:pw@127.0.0.1:5432/researchos",
+            "C:\\vault\\documents",
+            true,
+        );
+        let keys: Vec<&str> = env.iter().map(|(key, _)| key.as_str()).collect();
+        assert!(!keys.contains(&"TRANSLATION_PROVIDER_BASE_URL"));
+        assert!(!keys.contains(&"TRANSLATION_PROVIDER_API_KEY"));
+        assert!(!keys.contains(&"TRANSLATION_PROVIDER_MODEL"));
+        assert!(!keys.contains(&"TRANSLATION_PROVIDER_TIMEOUT_SECONDS"));
+        assert!(!keys.contains(&"PYTHONPATH"));
+        assert!(!keys.contains(&"PYTHONHOME"));
+        assert!(!keys.contains(&"PYTHONSTARTUP"));
+        // No value of a blocked variable may survive under any key.
+        assert!(!env.iter().any(|(_, value)| value == "sk-***"));
+    }
+
+    #[test]
+    fn spawn_env_keeps_required_runtime_variables() {
+        // The filtered inheritance must not drop anything the backend needs:
+        // ordinary OS variables and all per-run runtime material survive.
+        let parent = vec![
+            ("PATH".to_string(), "C:\\Windows".to_string()),
+            ("SYSTEMROOT".to_string(), "C:\\Windows".to_string()),
+            ("USERPROFILE".to_string(), "C:\\Users\\dev".to_string()),
+        ];
+        let env = build_spawn_env(
+            &parent,
+            8766,
+            "test-token",
+            Path::new("C:\\vault\\backend.shutdown"),
+            "postgresql+asyncpg://user:pw@127.0.0.1:5432/researchos",
+            "C:\\vault\\documents",
+            true,
+        );
+        let lookup = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+        assert_eq!(lookup("PATH"), Some("C:\\Windows"));
+        assert_eq!(lookup("SYSTEMROOT"), Some("C:\\Windows"));
+        assert_eq!(lookup("USERPROFILE"), Some("C:\\Users\\dev"));
+        assert_eq!(lookup("ROS_HOST"), Some("127.0.0.1"));
+        assert_eq!(lookup("ROS_PORT"), Some("8766"));
+        assert_eq!(lookup("ROS_API_TOKEN"), Some("test-token"));
+        assert_eq!(lookup("DATABASE_URL"), Some("postgresql+asyncpg://user:pw@127.0.0.1:5432/researchos"));
+        assert_eq!(lookup("STORAGE_ROOT"), Some("C:\\vault\\documents"));
+        assert_eq!(lookup("CORS_ORIGIN"), Some("http://tauri.localhost"));
+        assert_eq!(lookup("WORKER_ENABLED"), Some("true"));
+        assert_eq!(lookup("TRANSLATION_WORKER_ENABLED"), Some("true"));
+        assert_eq!(lookup("VISUAL_WORKER_ENABLED"), Some("true"));
+    }
+
+    #[test]
+    fn spawn_env_omits_worker_flags_when_workers_disabled() {
+        let parent = vec![("PATH".to_string(), "C:\\Windows".to_string())];
+        let env = build_spawn_env(
+            &parent,
+            8767,
+            "test-token",
+            Path::new("C:\\vault\\backend.shutdown"),
+            "postgresql+asyncpg://user:pw@127.0.0.1:5432/researchos",
+            "C:\\vault\\documents",
+            false,
+        );
+        let keys: Vec<&str> = env.iter().map(|(key, _)| key.as_str()).collect();
+        assert!(!keys.contains(&"WORKER_ENABLED"));
+        assert!(!keys.contains(&"TRANSLATION_WORKER_ENABLED"));
+        assert!(!keys.contains(&"VISUAL_WORKER_ENABLED"));
+        // The worker toggle itself is not a provider variable: the enabled
+        // worker flag name must never be confused with the blocked prefix.
+        assert!(keys.contains(&"ROS_HOST"));
     }
 }

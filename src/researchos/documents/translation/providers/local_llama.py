@@ -40,7 +40,7 @@ import socket
 import time
 from collections import deque
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Final
+from typing import Any, Awaitable, Callable, ClassVar, Final
 
 import httpx
 
@@ -506,6 +506,12 @@ class LocalLlamaServerTranslationProvider(OpenAICompatibleTranslationProvider):
     ``TRANSLATION_PROVIDER_API_KEY`` can never be forwarded to the loopback
     server.
     """
+
+    #: The SSRF public-IP policy rejects loopback by design, but this
+    #: provider's endpoint is the operator-configured loopback
+    #: ``llama-server`` and is never user-supplied through any API (same
+    #: rationale as the local test-connection probe in ``settings_service``).
+    _ssrf_enforced: ClassVar[bool] = False
 
     def __init__(
         self,

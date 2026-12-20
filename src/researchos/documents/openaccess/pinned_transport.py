@@ -85,8 +85,14 @@ class PinnedHTTPTransport(httpx.AsyncHTTPTransport):
         self._pool._network_backend = PinnedNetworkBackend(pins)
 
 
-def build_pinned_client(validated: ValidatedUrl) -> httpx.AsyncClient:
-    """Build a short-lived client pinned to the validated IP of *validated*.
+def build_pinned_client(
+    validated: ValidatedUrl, *, timeout: httpx.Timeout | None = None
+) -> httpx.AsyncClient:
+    """Build a client pinned to the validated IP of *validated*.
+
+    ``timeout`` is optional and only configures the client's default request
+    timeout (``None`` keeps the httpx default, exactly like before this
+    parameter existed); it never changes what the pin map does.
 
     Raises:
         ValueError: when the validated URL has no hostname or no resolved
@@ -97,7 +103,8 @@ def build_pinned_client(validated: ValidatedUrl) -> httpx.AsyncClient:
     if hostname is None or not validated.addresses:
         raise ValueError("a pinned client needs a hostname and validated addresses")
     return httpx.AsyncClient(
-        transport=PinnedHTTPTransport({hostname.lower(): validated.addresses[0]})
+        transport=PinnedHTTPTransport({hostname.lower(): validated.addresses[0]}),
+        timeout=timeout,
     )
 
 

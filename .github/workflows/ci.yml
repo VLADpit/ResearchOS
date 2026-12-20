@@ -86,3 +86,60 @@ jobs:
         run: uv run alembic upgrade head
         env:
           DATABASE_URL: postgresql+asyncpg://researchos:researchos@localhost:5432/researchos
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Vite 7 requires Node 20.19+/22.12+; 22 LTS matches local development.
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run Vitest tests
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build
+
+  rust:
+    # The Tauri shell targets Windows; ubuntu runners would additionally
+    # need the webkit2gtk system libraries just to compile the crate, so the
+    # Rust job runs on the product's native platform (MSVC is preinstalled).
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: frontend/src-tauri
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (stable, cached)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: frontend/src-tauri
+
+      - name: Run cargo tests
+        run: cargo test

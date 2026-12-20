@@ -17,32 +17,35 @@ The project must remain a maintainable modular monolith. Do not introduce distri
 
 ## 2. Current milestone
 
-**Current milestone: Sprint 2 — Document Processing & Structuring (foundation).**
+**Current state: the EN→RU Translation Engine milestone and the later
+research workspace, visual assets, research reader and Windows desktop
+(Tauri 2) milestones are implemented.** Sprints 0–2 (engineering foundation,
+Paper Discovery, document processing/structuring) remain implemented as the
+base. See `docs/development_roadmap.md` (status header) and README "Current
+implementation status" for the authoritative breakdown.
 
-Implemented: Sprint 0 engineering foundation; Sprint 1 Paper Discovery
-(OpenAlex provider, persistence, deduplication, REST API); Sprint 2 document
-ingestion with content-addressed storage, PDF text extraction
-(`PypdfExtractor`), a persistent PostgreSQL-backed processing worker, and
-document structuring (`DocumentStructurer` + heuristic-segmenter v0.1.0 with
-provenance spans, append-only `StructuredExtraction` artifacts).
+Implemented on top of the Sprints (see `docs/` for design/audit records):
 
-### Next milestone (planned, not started): EN→RU Translation Engine
+- EN→RU Translation Engine in `documents/translation/`: versioned
+  `TranslationRun` + `TranslatedSegment` persistence, service, PostgreSQL-backed
+  worker, REST API, `OpenAICompatibleTranslationProvider` (httpx, no vendor
+  SDK), persisted active-provider selection with encrypted provider settings,
+  and a local loopback `llama-server` provider behind `LOCAL_TRANSLATION_ENABLED`.
+- Research workspace (`workspace/`): personal library state and reading position.
+- Visual assets (`documents/visuals/`): embedded raster extraction, PDF region
+  rendering, async worker and REST API.
+- Research reader, Open Access acquisition (`documents/openaccess/`) and
+  document processing stages.
+- Frontend: React research workspace in `frontend/` and a Tauri 2 Windows
+  desktop shell (`frontend/src-tauri/`) supervising a frozen PyInstaller
+  backend sidecar.
 
-Target design lives in `docs/architecture.md` §7, `docs/api_design.md` §11–12
-and `docs/development_roadmap.md` §5. Fixed architectural decisions:
+### Active architectural constraints
 
-- Module boundary: `documents/translation/`.
-- Input is one concrete `StructuredExtraction` artifact.
-- Original text and all previous translations are immutable and versioned.
-- `TranslationProvider` abstraction: model and provider are replaceable; no
-  LLM SDK is hardcoded outside the module.
-- Language pair EN→RU; per-section context (heading + label); glossary support.
-- Must preserve document structure, formulas, numbers, references, and
-  provenance offsets.
-- Persistence via planned `TranslationRun` + `TranslatedSegment` tables.
-- A separate PostgreSQL-backed worker (same claim/lease/retry pattern as
-  `documents.processing.worker`); no message broker.
-- Completeness and integrity verification of every translation run.
+The EN→RU Translation Engine is the single sanctioned LLM-backed feature; it
+enters through the `documents/translation/` module boundary behind the
+`TranslationProvider` abstraction. No LLM SDK is hardcoded outside the module,
+and no other LLM/embedding/agent capability is approved.
 
 ### Out of scope
 
@@ -54,13 +57,12 @@ Do not implement the following unless the user explicitly changes the milestone:
 - LangChain or LangGraph.
 - Autonomous or multi-agent workflows.
 - PyTorch, Transformers, CUDA or model training.
-- Frontend.
 - Microservices, Kafka, Kubernetes or Neo4j.
-- Any LLM usage beyond the planned Translation Engine, and any LLM dependency
-  before the Translation Engine milestone is approved.
+- Any LLM usage beyond the implemented Translation Engine.
 
-PDF ingestion/parsing, structured segmentation, and the PostgreSQL-backed
-processing worker ARE implemented; do not re-restrict them.
+Document ingestion/parsing, structured segmentation, the PostgreSQL-backed
+processing worker, the translation engine, visual assets and the frontend/Tauri
+desktop shell ARE implemented; do not re-restrict them.
 
 Do not expand the task scope because a future feature may eventually need it.
 
@@ -71,13 +73,17 @@ Do not expand the task scope because a future feature may eventually need it.
 - Terminal: Windows PowerShell.
 - Python: 3.12.
 - Dependency manager: `uv`.
+- Node.js: 22+ (frontend, Vitest/Vite 7).
+- Rust toolchain: stable (Tauri 2 desktop shell, `cargo test` in `frontend/src-tauri`).
 - Containers: Docker Desktop with WSL 2 backend.
 - Database: PostgreSQL.
 - Coding agent: not fixed. Instructions must remain agent-independent.
 - GitHub repository: `https://github.com/VLADpit/ResearchOS`.
 - Current available hardware: AMD Ryzen 5 7430, 16 GB RAM.
 - No NVIDIA GPU is currently available.
-- LLM provider has not been selected.
+- Translation provider: selected per machine via persisted provider settings
+  (OpenAI-compatible endpoint or the local `llama-server` checkpoint); no
+  fixed cloud vendor.
 
 All user-facing setup and development commands must work in Windows PowerShell. Application code and Docker configuration should remain portable to Linux.
 
@@ -94,10 +100,15 @@ Expected responsibilities:
 - `papers/`: paper domain model, DTOs, API schemas, repository and service.
 - `providers/`: external scholarly provider interfaces and implementations.
 - `documents/`: document ingestion, storage adapter, PDF extraction engine,
-  PostgreSQL-backed processing worker, and structural segmentation with
-  provenance (subpackages: `storage/`, `extraction/`, `processing/`,
-  `structuring/`; planned `translation/`).
+  PostgreSQL-backed processing worker, structural segmentation with provenance,
+  Open Access acquisition, visual assets and the EN→RU translation engine
+  (subpackages: `storage/`, `extraction/`, `processing/`, `structuring/`,
+  `openaccess/`, `visuals/`, `translation/`).
+- `workspace/`: personal library state and reading position.
 - `health/`: health and readiness endpoints.
+- `frontend/`: React research workspace (Vite + Vitest) and the Tauri 2
+  Windows desktop shell (`frontend/src-tauri/`, Rust) with the backend
+  supervisor.
 
 ### Dependency direction
 
@@ -223,6 +234,21 @@ uv run mypy src
 uv run pytest
 ```
 
+Frontend checks (run in `frontend/`):
+
+```powershell
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
+
+Rust/Tauri checks (run in `frontend/src-tauri/`):
+
+```powershell
+cargo test
+```
+
 For database changes, additionally verify:
 
 ```powershell
@@ -246,8 +272,8 @@ A passing local test suite does not prove that GitHub Actions passed. Check the 
 - Use `uv add` or `uv add --dev`.
 - Keep `uv.lock` synchronized and committed.
 - Explain why each new dependency is necessary.
-- Avoid heavyweight ML/LLM dependencies until the Translation Engine milestone
-  is explicitly approved; then confine LLM SDK usage to `documents/translation/`.
+- LLM SDK usage is confined to `documents/translation/`; the Translation
+  Engine is the only sanctioned LLM-backed feature.
 
 ## 12. Documentation
 

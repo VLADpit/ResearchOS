@@ -13,6 +13,15 @@ change. Security posture (Task 06.3):
 - segment text, context and glossary are untrusted data: they are sent as a
   JSON payload inside the user message and the system prompt explicitly
   forbids interpreting instructions found inside them;
+- the real request path (provider-owned client) applies the shared SSRF
+  safety policy (:mod:`documents.openaccess.safety`) to the configured base
+  URL on first use and swaps in a DNS-pinned client
+  (:mod:`documents.openaccess.pinned_transport`): every DNS answer must be a
+  globally routable public address and the TCP connect goes straight to the
+  validated IP, closing the DNS-rebinding window while TLS/SNI, certificate
+  verification and the Host header stay on the original hostname. Validation
+  failures fail closed as non-retryable
+  :class:`ProviderConfigurationError`;
 - the model answer is parsed strictly (closed key sets, explicit types, no
   ``eval``) and converted into :class:`TranslationSegmentDTO`; the model
   never supplies ``paragraph_id`` — the provider echoes the requested key;
@@ -22,16 +31,23 @@ change. Security posture (Task 06.3):
 
 from __future__ import annotations
 
+import asyncio
 import email.utils
 import json
 import logging
 import time
-from typing import Any, Final
+from typing import Any, ClassVar, Final
 from urllib.parse import urlparse
 
 import httpx
 
 from researchos.core.config import get_settings
+from researchos.documents.openaccess.exceptions import UnsafeUrlError
+from researchos.documents.openaccess.pinned_transport import build_pinned_client
+from researchos.documents.openaccess.safety import (
+    HostResolver,
+    validate_url_safe_detailed,
+)
 
 from ..dto import (
     ParagraphContextDTO,
@@ -122,7 +138,16 @@ class OpenAICompatibleTranslationProvider(TranslationProvider):
     and glossary. The provider never retries: every failure maps to a typed
     ``TranslationProviderError`` subclass carrying its ``retryable``
     classification for the worker.
+
+    When the provider owns its client (production path), the base URL passes
+    the SSRF safety policy and the TCP connection is DNS-pinned to the
+    validated public IP on first use — see :meth:`_ensure_secure_client`.
     """
+
+    #: Whether the SSRF policy + DNS pinning apply to a provider-owned
+    #: client. The local loopback provider disables it: its endpoint is
+    #: pinned to loopback at construction and never user-supplied.
+    _ssrf_enforced: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -133,11 +158,21 @@ class OpenAICompatibleTranslationProvider(TranslationProvider):
         timeout_seconds: float | None = None,
         temperature: float = 0.0,
         client: httpx.AsyncClient | None = None,
+        url_resolver: HostResolver | None = None,
     ) -> None:
         """Resolve configuration (explicit arguments win over settings) and
         validate it eagerly: missing/invalid configuration raises
         :class:`ProviderConfigurationError` at construction, never at call
-        time (§8.2.1: secrets stay runtime-only)."""
+        time (§8.2.1: secrets stay runtime-only).
+
+        SSRF posture: when the provider owns its HTTP client (``client is
+        None``, the production path), the base URL passes the shared SSRF
+        safety policy and the connection is DNS-pinned on first use (see the
+        module docstring and :meth:`_ensure_secure_client`). An injected
+        client is used as-is — it owns its own transport decisions (tests,
+        and the local loopback provider whose endpoint is never
+        user-supplied).
+        """
         settings = get_settings()
         resolved_base_url = (
             base_url if base_url is not None else settings.translation_provider_base_url
@@ -158,9 +193,17 @@ class OpenAICompatibleTranslationProvider(TranslationProvider):
                 "translation provider timeout must be a positive number of seconds"
             )
         self._temperature = temperature
+        self._timeout_seconds = resolved_timeout
         self._endpoint = f"{self._base_url.rstrip('/')}{CHAT_COMPLETIONS_PATH}"
+        self._url_resolver = url_resolver
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(resolved_timeout))
+        # Set once the SSRF validation + pinning succeeded for this instance;
+        # a failed validation never sets it, so every attempt fails closed.
+        # Subclasses whose endpoint is loopback-only and never user-supplied
+        # (the local provider) disable the policy via ``_ssrf_enforced``.
+        self._secure_client_ready = (not self._owns_client) or not self._ssrf_enforced
+        self._secure_client_lock = asyncio.Lock()
 
     @staticmethod
     def _validated_base_url(value: str | None) -> str:
@@ -221,14 +264,62 @@ class OpenAICompatibleTranslationProvider(TranslationProvider):
         Raises only ``TranslationProviderError`` subclasses; performs no
         automatic retries.
         """
+        client = await self._ensure_secure_client()
         body = self._build_request_body(request)
         try:
-            response = await self._client.post(self._endpoint, json=body, headers=self._headers)
+            response = await client.post(self._endpoint, json=body, headers=self._headers)
         except httpx.TimeoutException as exc:
             raise ProviderTimeoutError("translation provider request timed out") from exc
         except httpx.HTTPError as exc:
             raise ProviderTransportError("translation provider endpoint is unreachable") from exc
         return self._parse_response(response, request.paragraph_id)
+
+    async def _ensure_secure_client(self) -> httpx.AsyncClient:
+        """Return the client for requests, SSRF-validated and DNS-pinned.
+
+        For a provider-owned client (production path) the base URL passes
+        the shared SSRF safety policy exactly once per instance: every DNS
+        answer must be a globally routable public address, and the client is
+        then swapped for one whose TCP connects go straight to the validated
+        IP (:func:`build_pinned_client`) — no second, re-bindable lookup.
+        TLS/SNI, certificate verification and the Host header stay on the
+        original hostname (the pin map never rewrites the URL).
+
+        Fail-closed: any ``UnsafeUrlError`` (unresolvable hostname, mixed or
+        non-public answers, embedded credentials, non-http(s) scheme,
+        non-public literal IP) becomes a non-retryable
+        :class:`ProviderConfigurationError` and no request is ever sent; the
+        placeholder client created in ``__init__`` is closed on the swap so
+        it never leaks. Injected clients (tests, local loopback provider)
+        bypass this entirely — they own their transport decisions.
+        """
+        if self._secure_client_ready:
+            return self._client
+        async with self._secure_client_lock:
+            if self._secure_client_ready:
+                return self._client
+            try:
+                validated = await validate_url_safe_detailed(
+                    self._base_url, resolver=self._url_resolver
+                )
+            except UnsafeUrlError as exc:
+                await self._client.aclose()
+                raise ProviderConfigurationError(
+                    "the translation provider base_url failed the SSRF safety "
+                    "policy; the request was refused"
+                ) from exc
+            if validated.addresses:
+                # Hostname target: swap in the DNS-pinned client so the TCP
+                # connect goes to the validated IP only.
+                pinned = build_pinned_client(
+                    validated, timeout=httpx.Timeout(self._timeout_seconds)
+                )
+                await self._client.aclose()
+                self._client = pinned
+            # A literal public IP needs no pinning (the policy already proved
+            # it is globally routable); the existing plain client stays.
+            self._secure_client_ready = True
+            return self._client
 
     def _build_request_body(self, request: TranslationSegmentRequest) -> dict[str, Any]:
         """Compose the chat request: fixed system instruction plus the
