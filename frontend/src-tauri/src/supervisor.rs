@@ -88,6 +88,13 @@ pub struct BackendStateDto {
 /// Optional per-machine supervisor configuration (JSON file). PostgreSQL is
 /// not packaged at this stage, so the database location must come from here
 /// or from the inherited environment (separate test configuration).
+///
+/// The legacy `translationProviderBaseUrl/ApiKey/Model` fields were removed:
+/// translation provider settings now live exclusively in the backend database
+/// (encrypted provider settings + active-provider selection), so the
+/// supervisor never forwards a plaintext `TRANSLATION_PROVIDER_API_KEY` into
+/// the backend environment. Unknown fields in an existing runtime-config.json
+/// are ignored by serde, so old config files keep working.
 #[derive(Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SupervisorConfig {
@@ -95,9 +102,6 @@ pub struct SupervisorConfig {
     pub storage_root: Option<String>,
     /// Desktop enables the embedded workers by design; defaults to true.
     pub workers_enabled: Option<bool>,
-    pub translation_provider_base_url: Option<String>,
-    pub translation_provider_api_key: Option<String>,
-    pub translation_provider_model: Option<String>,
 }
 
 /// Everything needed to (re)spawn the backend child process.
@@ -332,15 +336,9 @@ impl BackendSupervisor {
             env.push(("TRANSLATION_WORKER_ENABLED".into(), "true".into()));
             env.push(("VISUAL_WORKER_ENABLED".into(), "true".into()));
         }
-        if let Some(value) = &config.translation_provider_base_url {
-            env.push(("TRANSLATION_PROVIDER_BASE_URL".into(), value.clone()));
-        }
-        if let Some(value) = &config.translation_provider_api_key {
-            env.push(("TRANSLATION_PROVIDER_API_KEY".into(), value.clone()));
-        }
-        if let Some(value) = &config.translation_provider_model {
-            env.push(("TRANSLATION_PROVIDER_MODEL".into(), value.clone()));
-        }
+        // No TRANSLATION_PROVIDER_* forwarding: provider runtime material
+        // (base URL, encrypted API key, model, timeout) comes exclusively
+        // from the persisted provider settings in the backend database.
 
         let plan = SpawnPlan {
             cwd: exe.parent().unwrap_or_else(|| Path::new(".")).to_path_buf(),
@@ -825,5 +823,50 @@ mod tests {
             listener.local_addr().expect("addr").port()
         };
         assert!(!probe_ready(port));
+    }
+
+    #[test]
+    fn supervisor_config_reads_core_fields_only() {
+        let json = r#"{
+            "databaseUrl": "postgresql+asyncpg://user:pw@127.0.0.1:5432/researchos",
+            "storageRoot": "C:\\vault\\documents",
+            "workersEnabled": false
+        }"#;
+        let config: SupervisorConfig = serde_json::from_str(json).expect("valid config");
+        assert_eq!(
+            config.database_url.as_deref(),
+            Some("postgresql+asyncpg://user:pw@127.0.0.1:5432/researchos")
+        );
+        assert_eq!(config.storage_root.as_deref(), Some("C:\\vault\\documents"));
+        assert_eq!(config.workers_enabled, Some(false));
+    }
+
+    #[test]
+    fn supervisor_config_ignores_legacy_translation_provider_fields() {
+        // Old runtime-config.json files may still carry the removed legacy
+        // provider fields (including the plaintext API key). They must be
+        // ignored silently: the key never reaches the backend environment,
+        // while the core fields keep working.
+        let json = r#"{
+            "databaseUrl": "postgresql+asyncpg://user:pw@127.0.0.1:5432/researchos",
+            "workersEnabled": true,
+            "translationProviderBaseUrl": "https://legacy.example.test/v1",
+            "translationProviderApiKey": "sk-***",
+            "translationProviderModel": "legacy-model"
+        }"#;
+        let config: SupervisorConfig = serde_json::from_str(json).expect("legacy config parses");
+        assert_eq!(
+            config.database_url.as_deref(),
+            Some("postgresql+asyncpg://user:pw@127.0.0.1:5432/researchos")
+        );
+        assert_eq!(config.workers_enabled, Some(true));
+    }
+
+    #[test]
+    fn supervisor_config_defaults_are_empty() {
+        let config = SupervisorConfig::default();
+        assert!(config.database_url.is_none());
+        assert!(config.storage_root.is_none());
+        assert!(config.workers_enabled.is_none());
     }
 }

@@ -20,6 +20,7 @@ from .documents.router import documents_router, papers_documents_router
 from .documents.storage import LocalStorageAdapter
 from .documents.structuring import HeuristicSegmenter
 from .documents.translation import TranslationWorker
+from .documents.translation.crypto import ensure_master_key_provisioned
 from .documents.translation.providers import (
     resolve_provider,
     shutdown_local_translation_server,
@@ -39,6 +40,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # One application-scoped provider (and its HTTP client) for all requests;
     # cleanup runs even if startup or shutdown raises.
     settings = get_settings()
+    # First-run master-key provisioning (Windows desktop): creates the
+    # DPAPI-protected settings key once so the first provider API key can be
+    # saved without any manual step. Create-only and env-var-precedent;
+    # non-Windows keeps the environment-only path (no-op there).
+    ensure_master_key_provisioned()
     provider = OpenAlexProvider()
     app.state.provider = provider
     # Application-scoped storage adapter; constructing it provisions the

@@ -4,13 +4,16 @@
 
 The project is developed as a **modular monolith** with clear boundaries between API, application services, data persistence, and external research providers.
 
-> **Current milestone:** Task 07.2 — Research Reader, Open Access Acquisition &
-> Processing UX, on top of the Backend MVP (Task 06.8) end-to-end pipeline
+> **Current state:** Backend MVP (Task 06.8) end-to-end pipeline
 > Paper Discovery → Open Access PDF discovery/download → Upload → Text
 > Extraction → Structural Segmentation → Reader → optional Translation →
-> Verified Results. The React workspace lives in `frontend/` (library, paper
-> search, paper detail with OA acquisition, document pipeline stages and the
-> structured-text reader with EN/RU modes).
+> Verified Results, plus Task 07.2 — Research Reader, Open Access Acquisition
+> & Processing UX. The React workspace lives in `frontend/` (library, paper
+> search, paper detail with OA acquisition, document pipeline stages, the
+> structured-text reader with EN/RU modes, the visual assets panel and
+> translation provider settings) and ships as a Windows desktop application
+> through the Tauri 2 shell with a supervised frozen backend sidecar
+> (Task 07.5).
 
 ---
 
@@ -146,6 +149,13 @@ Contract: `docs/translation_design.md`. The module lives entirely in
   for a new run and 200 for a reused identical active run; run history, run
   status and paginated segments never expose processing tokens, leases, raw
   error text or provider secrets.
+- Settings secrets are protected by a Fernet master key that is never stored
+  in PostgreSQL: the `TRANSLATION_SETTINGS_MASTER_KEY` environment variable
+  always takes precedence; on Windows the backend provisions a DPAPI-protected
+  key file under `%APPDATA%\ResearchOS\translation-master.key` automatically
+  on first start (create-only: an existing, stale or corrupt file is never
+  overwritten, and concurrent first starts publish exactly one key). On
+  non-Windows platforms the environment variable is required.
 
 ### Task 07.4-V1 — Visual Assets foundation (implemented: persistence only)
 
@@ -1040,7 +1050,7 @@ Do not use `docker compose down -v` unless you explicitly intend to delete local
 ## Frontend application (research workspace)
 
 The frontend is a React single-page application in `frontend/` that talks to
-the versioned REST API (`/api/v1`). It provides three pages:
+the versioned REST API (`/api/v1`). It provides:
 
 - **Research Library** (`/`) — the locally persisted paper collection with
   pagination and links to paper details.
@@ -1050,6 +1060,13 @@ the versioned REST API (`/api/v1`). It provides three pages:
 - **Paper Detail** (`/papers/{id}`) — paper metadata, attached documents with
   processing pipeline states (extraction, structuring, translation run
   progress) and PDF upload (`POST /api/v1/papers/{id}/documents`).
+- **Research Reader**
+  (`/papers/{paperId}/documents/{documentId}/reader`) — structured text with
+  EN/RU/parallel modes, provenance page numbers, translation controls, the
+  visual assets panel (V7 gallery) and a persistent reading position.
+- **Settings** (`/settings`) — translation provider management (create/replace
+  provider settings with the API key stored encrypted only, activate, delete,
+  test connection).
 
 No business logic is duplicated on the frontend: statuses, availability flags
 and error codes come exclusively from the backend. Missing backend states are
@@ -1117,10 +1134,12 @@ Architecture, lifecycle, security and verification details:
 ### Current frontend limitations
 
 - No authentication or user accounts (matches the backend scope).
-- No document reader, PDF viewer or side-by-side original/translation view —
-  planned follow-up tasks.
-- Translation segments and full extraction text are not displayed; only their
-  availability and run progress are shown.
+- No embedded PDF viewer next to the structured text; the original PDF is
+  opened as a file (no page-render overlay yet).
+- Visual assets are gallery-only: no inline placement into text blocks, no
+  caption association (planned V4).
+- Translation is verified against a deterministic fake provider in tests;
+  quality against a live LLM endpoint is a manual step.
 - The production bundle is not served by the backend yet; use `npm run
   preview` or a static host behind the same origin as the API.
 
@@ -1146,10 +1165,11 @@ OPENALEX_API_KEY=              # optional, higher OpenAlex rate limits
 WORKER_ENABLED=true
 TRANSLATION_WORKER_ENABLED=true
 
-# Any OpenAI-compatible chat completions endpoint:
-TRANSLATION_PROVIDER_BASE_URL=https://api.example.com/v1
-TRANSLATION_PROVIDER_API_KEY=  # optional for local servers without auth
-TRANSLATION_PROVIDER_MODEL=<model-name>
+# Master key encrypting persisted provider API keys (Fernet). On Windows the
+# backend provisions a DPAPI-protected key file under
+# %APPDATA%\ResearchOS\translation-master.key automatically on first start,
+# so this variable is optional there; non-Windows deployments must set it:
+# TRANSLATION_SETTINGS_MASTER_KEY=<urlsafe-base64 Fernet key>
 
 # Optional local provider (Task T3): Qwen3-1.7B Q8_0 behind a long-lived
 # loopback-only llama-server. Enabling it is the explicit consent to load
@@ -1161,6 +1181,12 @@ TRANSLATION_PROVIDER_MODEL=<model-name>
 
 Then start PostgreSQL (`docker compose up -d db`), apply migrations
 (`uv run alembic upgrade head`) and run the app (`uv run researchos`).
+
+Translation provider configuration is **not** environment-based: the worker
+and enqueue path read the persisted, encrypted provider settings from the
+database (no fallback to `TRANSLATION_PROVIDER_*` environment variables).
+Configure and activate a provider through the Settings page or the settings
+API before enqueuing a translation.
 
 ### Full pipeline walkthrough (Windows PowerShell)
 
@@ -1182,14 +1208,24 @@ Invoke-RestMethod http://localhost:8000/api/v1/documents/1/extraction
 Invoke-RestMethod -Method Post `
   http://localhost:8000/api/v1/documents/1/extractions/1/structure
 
-# 6. Enqueue an EN→RU translation (202 = new run)
+# 6. Configure and activate the translation provider (the API key is stored
+#    encrypted; the settings master key resolves from the environment or the
+#    Windows DPAPI key file provisioned on first start)
+Invoke-RestMethod -Method Put `
+  -Uri http://localhost:8000/api/v1/documents/translation/providers/openai_compatible/config `
+  -ContentType "application/json" `
+  -Body '{"base_url":"https://api.example.com/v1","default_model_name":"<model-name>","api_key":"<provider-key>"}'
+Invoke-RestMethod -Method Post `
+  -Uri http://localhost:8000/api/v1/documents/translation/providers/openai_compatible/activate
+
+# 7. Enqueue an EN→RU translation (202 = new run)
 Invoke-RestMethod -Method Post `
   http://localhost:8000/api/v1/documents/1/structured-extractions/1/translate
 
-# 7. Poll the run until status "completed" (translated_count == segment_count)
+# 8. Poll the run until status "completed" (translated_count == segment_count)
 Invoke-RestMethod http://localhost:8000/api/v1/documents/1/translations/1
 
-# 8. Retrieve translated segments with provenance (paginated)
+# 9. Retrieve translated segments with provenance (paginated)
 Invoke-RestMethod "http://localhost:8000/api/v1/documents/1/translations/1/segments?page=1&per_page=20"
 ```
 

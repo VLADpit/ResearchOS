@@ -1,8 +1,13 @@
 # ResearchOS EN→RU Translation Engine — Design Contract
 
-> **Status:** Design only. No code, migration, model or dependency exists for
-> this milestone yet. This document is the reviewable contract that the
-> implementation must satisfy; it refines `docs/architecture.md` §7,
+> **Status:** Implemented. The contract below was reviewed and then built in
+> `src/researchos/documents/translation/` (persistence, service, worker, REST
+> API, OpenAI-compatible provider, local `llama-server` provider, persisted
+> active-provider selection with encrypted provider settings, DPAPI-protected
+> master-key store). The sections are preserved unchanged as the historical
+> contract the implementation must and does satisfy; the current state is
+> documented in `README.md` and `docs/development_roadmap.md` §5. This
+> document refines `docs/architecture.md` §7,
 > `docs/database_design.md` §8, `docs/api_design.md` §11–12,
 > `docs/data_flow.md` §10 and `docs/development_roadmap.md` §5 without
 > changing their fixed decisions.
@@ -36,6 +41,13 @@ The translation is a new append-only artifact family
 `documents/translation/` subpackage.
 
 ## 2. Module layout (planned files)
+
+> **Implementation note:** the shipped module lives at the same boundary but
+> grew beyond this planned list: the provider file is `providers/openai_compatible.py`,
+> and additional modules were added — `active_provider.py`, `crypto.py`
+> (Fernet/DPAPI master-key store), `settings_repository.py`, `settings_service.py`,
+> `settings_router.py`, `settings_schemas.py`, `providers/local_llama.py`. The
+> planned tree is kept below as the historical contract.
 
 ```
 src/researchos/documents/translation/

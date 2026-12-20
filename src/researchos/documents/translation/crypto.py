@@ -32,6 +32,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
+import sys
 import uuid
 from pathlib import Path
 
@@ -251,6 +252,54 @@ def initialize_master_key(*, path: Path | None = None, master_key: str | None = 
     return target
 
 
+def ensure_master_key_provisioned(*, path: Path | None = None) -> Path | None:
+    """First-run master-key provisioning for the application startup.
+
+    Lets a fresh Windows desktop install save its first provider API key
+    with no manual step: the DPAPI-protected key file is created once at
+    backend start through :func:`initialize_master_key`, keeping all of its
+    create-only guarantees.
+
+    Rules:
+
+    - ``TRANSLATION_SETTINGS_MASTER_KEY`` always wins: when the environment
+      variable is set nothing is provisioned and ``None`` is returned.
+    - Non-Windows platforms keep the environment-only path: DPAPI does not
+      exist there, so provisioning is skipped (``None``).
+    - An existing key file — valid, stale or corrupt — is never touched;
+      re-initialization stays an explicit operator action.
+    - A concurrent first start is safe: the exclusive create in
+      :func:`initialize_master_key` lets exactly one process publish the
+      key; the loser observes :class:`MasterKeyAlreadyExistsError` and
+      accepts the winner's file.
+    - A DPAPI failure (no usable key store) is logged as a warning and
+      startup continues; the first secret save then fails loudly through
+      :func:`resolve_master_key` instead of blocking the whole backend.
+
+    Returns the created or existing key path, or ``None`` when no key file
+    was provisioned.
+    """
+    if os.environ.get(MASTER_KEY_ENV_VAR):
+        # The environment source takes precedence; there is nothing to do.
+        return None
+    if sys.platform != "win32":
+        # Non-Windows keeps the environment-only master-key path.
+        return None
+    target = path if path is not None else default_dpapi_key_path()
+    if target.exists():
+        # Never regenerate over an existing (possibly stale or corrupt) file.
+        return target
+    try:
+        return initialize_master_key(path=target)
+    except MasterKeyAlreadyExistsError:
+        # A concurrent first start published the key first; its key wins.
+        return target
+    except MasterKeyUnavailableError as exc:
+        # The error message carries no key material; startup must continue.
+        logger.warning("translation settings master key could not be provisioned: %s", exc)
+        return None
+
+
 def load_master_key_dpapi(*, path: Path | None = None) -> str:
     """Read and DPAPI-unprotect the master key from the protected file."""
     target = path if path is not None else default_dpapi_key_path()
@@ -357,6 +406,7 @@ __all__ = [
     "default_dpapi_key_path",
     "dpapi_protect",
     "dpapi_unprotect",
+    "ensure_master_key_provisioned",
     "generate_master_key",
     "initialize_master_key",
     "load_master_key_dpapi",

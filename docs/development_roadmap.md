@@ -1,7 +1,11 @@
 # ResearchOS Development Roadmap
 
-> **Status:** Living document. Sprints 0–2 are implemented in code; later
-> milestones are planned only. Planned items do not exist in code yet.
+> **Status:** Living document. Sprints 0–2 are implemented in code, and the
+> EN→RU Translation Engine milestone (§5) plus the later research workspace,
+> visual assets, research reader and Windows desktop application milestones
+> are implemented as well (see README "Current implementation status" and
+> `docs/`); later roadmap items remain planned only. Planned items do not
+> exist in code yet.
 > **Constraint:** Modular monolith only. No AI agents, RAG, embeddings,
 > Qdrant, or microservices at any stage of this roadmap. The EN→RU Translation
 > Engine is the single sanctioned LLM-backed feature, entering through the
@@ -50,7 +54,15 @@ GitHub Actions CI, structured logging and global exception handling.
 | Structuring | `DocumentStructurer` contract + heuristic-segmenter v0.1.0; provenance spans; idempotent `StructuredExtraction` artifacts; list/latest/by-id endpoints | Implemented |
 | Benchmark corpus | Segmentation benchmark corpus, manifest, evaluator schemas, gold draft annotations (adjudication pending) | Implemented (benchmark scope) |
 
-## 5. Milestone: EN→RU Translation Engine (planned, next)
+## 5. Milestone: EN→RU Translation Engine (implemented)
+
+> **Status update:** this milestone is implemented in `documents/translation/`
+> (persistence migrations `0006`/`0011`/`0012`, service, worker, REST API,
+> OpenAI-compatible provider, persisted active-provider selection with
+> encrypted provider settings, local `llama-server` provider and the
+> DPAPI-protected master-key store). The sequence below is preserved as the
+> historical contract the implementation followed; see `README.md` and
+> `docs/translation_design.md` for the current state.
 
 Goal: translate a concrete `StructuredExtraction` artifact into Russian while
 preserving structure, formulas, numbers, references, and provenance.
@@ -96,7 +108,9 @@ These are boundaries only; no implementation is committed by this roadmap.
 - Autonomous or multi-agent workflows; LangChain/LangGraph.
 - Embeddings, RAG, Qdrant or any vector database.
 - PyTorch, Transformers, CUDA, model training.
-- Frontend application.
+- Frontend application. *(Superseded by a later approved milestone: the React
+  research workspace in `frontend/` and the Tauri 2 desktop shell are
+  implemented; this line records the original Sprint-era boundary.)*
 - LLM usage beyond the planned Translation Engine.
 
 ## 8. Cadence and quality gates

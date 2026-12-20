@@ -8,7 +8,10 @@ itself (skipped on non-Windows platforms). No database is involved.
 
 import ctypes
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
+from pathlib import Path
 
 import pytest
 from pydantic import SecretStr
@@ -18,6 +21,7 @@ from researchos.documents.translation.crypto import (
     SecretCipher,
     dpapi_protect,
     dpapi_unprotect,
+    ensure_master_key_provisioned,
     generate_master_key,
     initialize_master_key,
     load_master_key_dpapi,
@@ -117,14 +121,39 @@ class TestMasterKeyResolution:
         with pytest.raises(InvalidMasterKeyError):
             resolve_master_key(dpapi_path=tmp_path / "missing.key")
 
-    def test_dpapi_file_fallback(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-        monkeypatch.delenv(MASTER_KEY_ENV_VAR, raising=False)
-        key = generate_master_key()
-        path = save_master_key_dpapi(key, path=tmp_path / "nested" / "master.key")
-        # The file holds the DPAPI blob, never the raw key.
-        assert key.encode("utf-8") not in path.read_bytes()
-        assert load_master_key_dpapi(path=path) == key
-        assert resolve_master_key(dpapi_path=path) == key
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows DPAPI is available here")
+class TestDpapiUnavailableOnNonWindows:
+    """Non-Windows CI scenario: DPAPI does not exist and must fail cleanly.
+
+    These tests verify the *real* unavailability handling (no mocks): every
+    DPAPI entry point raises :class:`MasterKeyUnavailableError` and never
+    writes, clobbers or silently replaces key material.
+    """
+
+    def test_dpapi_protect_reports_unavailable_key_store(self) -> None:
+        with pytest.raises(MasterKeyUnavailableError, match="Windows"):
+            dpapi_protect(b"payload")
+
+    def test_dpapi_unprotect_reports_unavailable_key_store(self) -> None:
+        with pytest.raises(MasterKeyUnavailableError, match="Windows"):
+            dpapi_unprotect(b"blob")
+
+    def test_save_master_key_writes_nothing(self, tmp_path) -> None:
+        path = tmp_path / "master.key"
+        with pytest.raises(MasterKeyUnavailableError):
+            save_master_key_dpapi(generate_master_key(), path=path)
+        assert not path.exists()
+        assert list(tmp_path.iterdir()) == []
+
+    def test_load_existing_unprotectable_file_fails_loudly(self, tmp_path) -> None:
+        """An existing key file cannot be unprotected without DPAPI; the
+        failure is loud and the file is never touched."""
+        path = tmp_path / "master.key"
+        path.write_bytes(b"some-existing-blob")
+        with pytest.raises(MasterKeyUnavailableError):
+            load_master_key_dpapi(path=path)
+        assert path.read_bytes() == b"some-existing-blob"
 
 
 @_WIN_ONLY
@@ -146,6 +175,17 @@ class TestDpapiStore:
     def test_missing_key_file_fails(self, tmp_path) -> None:
         with pytest.raises(MasterKeyUnavailableError):
             load_master_key_dpapi(path=tmp_path / "absent.key")
+
+    def test_dpapi_file_fallback(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+        """Real Windows integration: with no environment key, resolution
+        falls back to the DPAPI-protected key file end to end."""
+        monkeypatch.delenv(MASTER_KEY_ENV_VAR, raising=False)
+        key = generate_master_key()
+        path = save_master_key_dpapi(key, path=tmp_path / "nested" / "master.key")
+        # The file holds the DPAPI blob, never the raw key.
+        assert key.encode("utf-8") not in path.read_bytes()
+        assert load_master_key_dpapi(path=path) == key
+        assert resolve_master_key(dpapi_path=path) == key
 
     def test_saved_file_holds_blob_not_raw_key(self, tmp_path) -> None:
         key = generate_master_key()
@@ -240,3 +280,82 @@ class TestMasterKeyInitialization:
         save_master_key_dpapi(rotated, path=path)
         assert load_master_key_dpapi(path=path) == rotated
         assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []
+
+
+class TestMasterKeyProvisioning:
+    """Startup provisioning (:func:`ensure_master_key_provisioned`): env wins,
+    non-Windows stays env-only, first run creates, reruns/races/corruption are
+    safe. Real DPAPI integration runs only on Windows (never mocked)."""
+
+    def test_env_var_wins_and_no_file_is_created(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(MASTER_KEY_ENV_VAR, generate_master_key())
+        missing = tmp_path / "missing.key"
+        assert ensure_master_key_provisioned(path=missing) is None
+        assert not missing.exists()
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="non-Windows env-only path")
+    def test_non_windows_keeps_env_only_path(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(MASTER_KEY_ENV_VAR, raising=False)
+        missing = tmp_path / "missing.key"
+        assert ensure_master_key_provisioned(path=missing) is None
+        assert not missing.exists()
+
+    @_WIN_ONLY
+    def test_first_run_creates_loadable_key(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(MASTER_KEY_ENV_VAR, raising=False)
+        path = tmp_path / "nested" / "master.key"
+        assert ensure_master_key_provisioned(path=path) == path
+        assert path.is_file()
+        # The provisioned key resolves through the normal fallback chain.
+        key = load_master_key_dpapi(path=path)
+        assert resolve_master_key(dpapi_path=path) == key
+
+    @_WIN_ONLY
+    def test_rerun_keeps_existing_file_untouched(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(MASTER_KEY_ENV_VAR, raising=False)
+        path = tmp_path / "master.key"
+        ensure_master_key_provisioned(path=path)
+        before = path.read_bytes()
+        # A second start never regenerates over the existing key.
+        assert ensure_master_key_provisioned(path=path) == path
+        assert path.read_bytes() == before
+
+    @_WIN_ONLY
+    def test_concurrent_first_start_publishes_exactly_one_key(self, tmp_path) -> None:
+        """Two simultaneous first starts: the exclusive create lets exactly
+        one win; the loser accepts the winner's file without error."""
+        barrier = threading.Barrier(2)
+
+        def run() -> Path | None:
+            barrier.wait(timeout=10)
+            return ensure_master_key_provisioned(path=tmp_path / "master.key")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: run(), range(2)))
+        path = tmp_path / "master.key"
+        assert results == [path, path]
+        assert path.is_file()
+        # Exactly one key file, no temp leftovers, key is loadable.
+        assert [p.name for p in tmp_path.iterdir()] == ["master.key"]
+        SecretCipher(load_master_key_dpapi(path=path))
+
+    @_WIN_ONLY
+    def test_corrupt_file_is_never_overwritten(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(MASTER_KEY_ENV_VAR, raising=False)
+        path = tmp_path / "master.key"
+        path.write_bytes(b"corrupted-not-a-blob")
+        assert ensure_master_key_provisioned(path=path) == path
+        assert path.read_bytes() == b"corrupted-not-a-blob"
+        # Resolution still fails loudly instead of silently regenerating.
+        with pytest.raises(MasterKeyUnavailableError):
+            resolve_master_key(dpapi_path=path)

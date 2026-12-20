@@ -1,15 +1,17 @@
 # ResearchOS Visual Assets Extraction — Design Contract
 
 Status: **living design contract, aligned with the implementation by Task
-07.4-V6**. Implemented: V1 (persistence foundation), V2 (embedded raster
-extraction), V3 (geometric region detection + rendering) — §15–§16 — and V6
-(persistent worker + REST API) — §17. Planned and **not** implemented:
-captioning (V4), tables (V5), Reader integration (V7), visual benchmark
-(V8). The Task 07.4-A audit of 2026-12-16 (branch `main`, HEAD `8cd3a1e`
-"Reading Position Persistence") is preserved in §1–§14 as the historical
-decision record; its library-capability claims were verified against the
-installed pypdf 7.3.1 source and the official documentation of the candidate
-libraries (PyMuPDF, pdfplumber, pypdfium2) at the time of writing.
+07.4-V7**. Implemented: V1 (persistence foundation), V2 (embedded raster
+extraction), V3 (geometric region detection + rendering) — §15–§16 — V6
+(persistent worker + REST API) — §17 — and V7 (Reader integration as a
+gallery-only frontend panel; see README "Task 07.4-V7"). Planned and
+**not** implemented: captioning (V4), tables (V5), inline block placement,
+visual benchmark (V8). The Task 07.4-A audit of 2026-12-16 (branch `main`,
+HEAD `8cd3a1e` "Reading Position Persistence") is preserved in §1–§14 as the
+historical decision record; its library-capability claims were verified
+against the installed pypdf 7.3.1 source and the official documentation of
+the candidate libraries (PyMuPDF, pdfplumber, pypdfium2) at the time of
+writing.
 
 Current-state summary — what V1–V3 actually provide today:
 
@@ -26,10 +28,11 @@ Current-state summary — what V1–V3 actually provide today:
   mode is two independent runs over one source extraction.
 - Since task V6, runs are executed asynchronously by the persistent
   `VisualExtractionWorker` when `VISUAL_WORKER_ENABLED=true`, and are
-  enqueued/retrieved through the REST API (§17). Reader integration (V7) is
-  still absent. A completed `VisualExtractionRun` never means "all visual
-  material was extracted automatically" — it records only that the one run's
-  extractor kind, under its frozen engine params, ran to completion.
+  enqueued/retrieved through the REST API (§17). Since task V7, the Reader
+  shows them in a gallery-only panel (no inline placement, no captions). A
+  completed `VisualExtractionRun` never means "all visual material was
+  extracted automatically" — it records only that the one run's extractor
+  kind, under its frozen engine params, ran to completion.
 
 ## 1. Current architecture
 
@@ -989,7 +992,8 @@ warning — never an uncontrolled error.
 ### 15.6 Known limitations of the implemented V2
 
 - Synchronous invocation only *as of task V2*; the persistent worker and the
-  API arrived with task V6 (§17). No frontend (task V7).
+  API arrived with task V6 (§17). The V7 frontend shows assets in a
+  gallery-only panel; inline placement is still absent.
 - No bbox/placement, no reading-order guarantee beyond page order
   (pypdf limitation — §1.5).
 - Exotic codecs (JPX/JBIG2/CCITT) surface only as warning codes: pypdf
@@ -1199,7 +1203,8 @@ page_height}`) added by a dedicated migration with its own approval.
 ### 16.7 Known limitations of the implemented V3
 
 - Synchronous invocation only *as of task V3*; the persistent worker and the
-  API arrived with task V6 (§17). No frontend (task V7).
+  API arrived with task V6 (§17). The V7 frontend shows assets in a
+  gallery-only panel; inline placement is still absent.
 - Detection is heuristic: tables inside ruling grids may surface as
   `rect_contour` candidates (table extraction is task V5); decorative
   graphics that form compact clusters are indistinguishable from figures and
@@ -1359,7 +1364,8 @@ PDF via the run's `engine_params` recipe (the §16.6 proposal stands).
 
 - Worker disabled by default; enqueued runs stay `pending` until it is
   enabled. The synchronous service paths remain available for scripts/tests.
-- No Reader integration, no frontend gallery (task V7).
+- Reader integration arrived later as the gallery-only V7 panel (no inline
+  placement into text blocks); see README "Task 07.4-V7".
 - Resume is a full re-run of the attempt (no per-asset resume): an attempt
   cancelled mid-Phase-B redoes the whole document scan on the next claim.
 - `max_concurrency > 1` would run PDFium renders concurrently across
