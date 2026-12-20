@@ -17,6 +17,8 @@ stubs ``anyio.connect_tcp`` so no socket is ever opened. Covers:
 - injected clients (tests, local loopback provider) bypass the policy.
 """
 
+import socket
+
 import httpx
 import pytest
 
@@ -217,6 +219,63 @@ class TestRealRequestPathFailClosed:
             with pytest.raises(ProviderConfigurationError):
                 await provider.translate_segment(_segment_request())
             assert seen == []
+        finally:
+            await provider.aclose()
+
+
+class TestRealRequestPathDnsResolverFailures:
+    async def test_transient_dns_resolver_failure_is_retryable_transport_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A resolver ``socket.gaierror`` is a network failure, not a policy
+        violation: it maps to the retryable ``ProviderTransportError``
+        (``provider_transient``) without any connection attempt."""
+        seen: list[str] = []
+        await _stub_connect(monkeypatch, seen)
+
+        async def failing_resolver(host: str) -> tuple[str, ...]:
+            raise socket.gaierror(-2, "Name or service not known")
+
+        provider = _make_owned_provider(failing_resolver)
+        try:
+            with pytest.raises(ProviderTransportError) as exc_info:
+                await provider.translate_segment(_segment_request())
+            # Fail closed: the unpinned request was never sent.
+            assert seen == []
+            # Typed retry semantics for the worker's bounded budget.
+            assert ProviderTransportError.retryable
+            assert run_error_code(exc_info.value) == TranslationRunErrorCode.PROVIDER_TRANSIENT
+            # SSRF posture is unchanged: the DNS failure is not a policy
+            # refusal, so it must never degrade into the non-retryable
+            # configuration error.
+            assert not isinstance(exc_info.value, ProviderConfigurationError)
+        finally:
+            await provider.aclose()
+
+    async def test_dns_recovery_revalidates_and_pins_on_retry(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """After a transient DNS failure the next attempt re-validates and
+        pins normally — the placeholder client survives the gaierror."""
+        seen: list[str] = []
+        await _stub_connect(monkeypatch, seen)
+        dns_recovered = False
+
+        async def eventually_resolving(host: str) -> tuple[str, ...]:
+            if not dns_recovered:
+                raise socket.gaierror(-3, "Temporary failure in name resolution")
+            return (PUBLIC_IP,)
+
+        provider = _make_owned_provider(eventually_resolving)
+        try:
+            with pytest.raises(ProviderTransportError):
+                await provider.translate_segment(_segment_request())
+            assert seen == []
+            # DNS recovers; the retry validates and pins like any first use.
+            dns_recovered = True
+            with pytest.raises(ProviderTransportError):
+                await provider.translate_segment(_segment_request())
+            assert seen == [PUBLIC_IP]
         finally:
             await provider.aclose()
 

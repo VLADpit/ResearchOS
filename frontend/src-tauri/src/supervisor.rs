@@ -68,8 +68,16 @@ fn build_spawn_env(
     let mut env: Vec<(String, String)> = parent_vars
         .iter()
         .filter(|(key, _)| {
-            !POISONED_ENV_VARS.contains(&key.as_str())
-                && !BLOCKED_ENV_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
+            // Windows environment variable names are case-insensitive: a
+            // stale session may carry the blocked/poisoned variables in any
+            // casing, so the leak guarantee must not depend on the case the
+            // parent process happened to use. The blocked names are stored
+            // uppercase, hence the ASCII upper-casing of the key.
+            let upper_key = key.to_ascii_uppercase();
+            !POISONED_ENV_VARS.contains(&upper_key.as_str())
+                && !BLOCKED_ENV_PREFIXES
+                    .iter()
+                    .any(|prefix| upper_key.starts_with(prefix))
         })
         .cloned()
         .collect();
@@ -996,5 +1004,52 @@ mod tests {
         // The worker toggle itself is not a provider variable: the enabled
         // worker flag name must never be confused with the blocked prefix.
         assert!(keys.contains(&"ROS_HOST"));
+    }
+
+    #[test]
+    fn spawn_env_filters_poisoned_and_provider_vars_case_insensitively() {
+        // Windows environment variable names are case-insensitive: a stale
+        // desktop session may carry the blocked provider variables and the
+        // poisoned Python variables in lowercase or mixed case. None of them
+        // may reach the frozen backend under any casing.
+        let parent = vec![
+            ("PATH".to_string(), "C:\\Windows".to_string()),
+            (
+                "translation_provider_api_key".to_string(),
+                "sk-***".to_string(),
+            ),
+            (
+                "Translation_Provider_Base_Url".to_string(),
+                "https://legacy.example.test/v1".to_string(),
+            ),
+            (
+                "TRANSLATION_PROVIDER_MODEL".to_string(),
+                "legacy-model".to_string(),
+            ),
+            ("pythonpath".to_string(), "C:\\poison".to_string()),
+            ("PyThOnHoMe".to_string(), "C:\\poison".to_string()),
+            ("PYTHONSTARTUP".to_string(), "C:\\poison.py".to_string()),
+        ];
+        let env = build_spawn_env(
+            &parent,
+            8768,
+            "test-token",
+            Path::new("C:\\vault\\backend.shutdown"),
+            "postgresql+asyncpg://user:pw@127.0.0.1:5432/researchos",
+            "C:\\vault\\documents",
+            true,
+        );
+        // No blocked/poisoned key survives under any casing.
+        for (key, _) in &env {
+            let upper_key = key.to_ascii_uppercase();
+            assert!(!upper_key.starts_with("TRANSLATION_PROVIDER_"));
+            assert!(!["PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"].contains(&upper_key.as_str()));
+        }
+        // No value of a blocked variable may survive under any key either.
+        assert!(!env.iter().any(|(_, value)| value == "sk-***"));
+        // The worker flag must survive: it is not under the blocked prefix,
+        // even though it shares the "TRANSLATION_" start.
+        let keys: Vec<&str> = env.iter().map(|(key, _)| key.as_str()).collect();
+        assert!(keys.contains(&"TRANSLATION_WORKER_ENABLED"));
     }
 }

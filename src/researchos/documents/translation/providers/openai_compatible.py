@@ -35,6 +35,7 @@ import asyncio
 import email.utils
 import json
 import logging
+import socket
 import time
 from typing import Any, ClassVar, Final
 from urllib.parse import urlparse
@@ -290,8 +291,13 @@ class OpenAICompatibleTranslationProvider(TranslationProvider):
         non-public literal IP) becomes a non-retryable
         :class:`ProviderConfigurationError` and no request is ever sent; the
         placeholder client created in ``__init__`` is closed on the swap so
-        it never leaks. Injected clients (tests, local loopback provider)
-        bypass this entirely — they own their transport decisions.
+        it never leaks. A transient DNS resolver failure (``socket.gaierror``
+        from the real resolver) is a network-level problem, not a policy
+        violation: it maps to the retryable :class:`ProviderTransportError`
+        and the placeholder client stays usable so a later attempt can
+        re-validate once DNS recovers. Injected clients (tests, local
+        loopback provider) bypass this entirely — they own their transport
+        decisions.
         """
         if self._secure_client_ready:
             return self._client
@@ -307,6 +313,17 @@ class OpenAICompatibleTranslationProvider(TranslationProvider):
                 raise ProviderConfigurationError(
                     "the translation provider base_url failed the SSRF safety "
                     "policy; the request was refused"
+                ) from exc
+            except socket.gaierror as exc:
+                # Transient DNS resolver failure: the hostname could not be
+                # resolved at all, so the safety policy proved nothing and
+                # nothing was refused. The worker may retry; the placeholder
+                # client is intentionally kept open for the next attempt
+                # (validation is still pending, so no request can slip
+                # through unpinned).
+                raise ProviderTransportError(
+                    "translation provider endpoint is unreachable: the hostname "
+                    "could not be resolved by the DNS resolver"
                 ) from exc
             if validated.addresses:
                 # Hostname target: swap in the DNS-pinned client so the TCP
